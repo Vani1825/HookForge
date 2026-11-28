@@ -21,6 +21,7 @@ export const LEASE_REAPER_INTERVAL_MS = config?.dispatcher?.reaperIntervalMs ?? 
 export const WORKER_CONCURRENCY = config?.dispatcher?.workerConcurrency ?? 50;
 
 let isRunning = false;
+let isPolling = false;
 let pollTimer = null;
 let reaperTimer = null;
 let lastHeartbeat = null;
@@ -113,6 +114,11 @@ export async function processDelivery(delivery, endpoint) {
  * Avoids blind tenant/endpoint iteration and avoids opening database transactions when idle.
  */
 export async function poll() {
+  if (isPolling) {
+    logger.debug('Previous poll loop still active, skipping overlapping tick');
+    return;
+  }
+  isPolling = true;
   lastHeartbeat = new Date().toISOString();
   const promises = [];
   try {
@@ -156,6 +162,7 @@ export async function poll() {
   } catch (error) {
     logger.error('Error in poll loop', { error: error.message });
   } finally {
+    isPolling = false;
     currentlyProcessing = 0;
   }
 }
@@ -202,6 +209,7 @@ export function stop() {
   }
 
   isRunning = false;
+  isPolling = false;
   currentlyProcessing = 0;
   logger.info('Stopping dispatcher');
 

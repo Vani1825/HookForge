@@ -1,0 +1,120 @@
+{
+  "scenario": "health",
+  "description": "Health check endpoint latency and throughput (DB + Redis connectivity)",
+  "timestamp": "2026-11-28T13:22:09.554Z",
+  "target": {
+    "url": "http://127.0.0.1:8081/health",
+    "path": "/health",
+    "method": "GET",
+    "headers": {}
+  },
+  "configuration": {
+    "requests": 25,
+    "concurrency": 5,
+    "timeoutMs": 5000
+  },
+  "stats": {
+    "totalRequests": 25,
+    "successfulRequests": 25,
+    "failedRequests": 0,
+    "throttledRequests": 0,
+    "successRatePct": 100,
+    "totalDurationMs": 373.22,
+    "throughputRps": 66.98,
+    "latencies": {
+      "minMs": 19.1,
+      "maxMs": 220.25,
+      "avgMs": 72.03,
+      "p50Ms": 41.77,
+      "p90Ms": 197.7,
+      "p95Ms": 205.57,
+      "p99Ms": 216.99
+    },
+    "statusDistribution": {
+      "200": 25
+    },
+    "errorDistribution": {}
+  },
+  "sampleResults": [
+    {
+      "latencyMs": 135.6334,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 220.254,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 201.235,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 206.6478,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 192.3942,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 36.1907,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 55.932,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 57.6618,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 75.5965,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 56.8021,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    }
+  ]
+}

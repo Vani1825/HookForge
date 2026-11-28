@@ -20,6 +20,7 @@ vi.mock('../../src/utils/logger.js', () => ({
     warn: vi.fn(),
     debug: vi.fn(),
     error: vi.fn(),
+    info: vi.fn(),
   },
 }));
 

@@ -192,13 +192,17 @@ export class RedisRateLimitStore extends RateLimitStore {
         const fullKey = this.#toKey(type, key);
         await client.del(fullKey, `${fullKey}:seq`);
       } else {
-        const pattern = type ? `${this.prefix}${type}:*` : `${this.prefix}*`;
+        const keyPrefix = client.options?.keyPrefix || '';
+        const pattern = type ? `*${this.prefix}${type}:*` : `*${this.prefix}*`;
         let cursor = '0';
         do {
           const [nextCursor, keys] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
           cursor = nextCursor;
-          if (keys.length > 0) {
-            await client.del(...keys);
+          if (keys && keys.length > 0) {
+            const keysToDel = keyPrefix
+              ? keys.map((k) => (k.startsWith(keyPrefix) ? k.slice(keyPrefix.length) : k))
+              : keys;
+            await client.del(...keysToDel);
           }
         } while (cursor !== '0');
       }

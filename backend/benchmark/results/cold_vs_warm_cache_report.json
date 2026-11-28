@@ -1,0 +1,57 @@
+{
+  "scenario": "cold_vs_warm_cache",
+  "description": "Cold vs Warm Cache comparison for /endpoints",
+  "timestamp": "2026-11-28T13:22:15.042Z",
+  "target": {
+    "url": "http://127.0.0.1:8081/endpoints",
+    "path": "/endpoints",
+    "method": "GET",
+    "headers": {
+      "x-api-key": "[REDACTED]"
+    }
+  },
+  "stats": {
+    "totalRequests": 30,
+    "successfulRequests": 30,
+    "failedRequests": 0,
+    "throttledRequests": 0,
+    "successRatePct": 100,
+    "totalDurationMs": 254.96,
+    "throughputRps": 117.66,
+    "latencies": {
+      "minMs": 23.02,
+      "maxMs": 86.27,
+      "avgMs": 39.94,
+      "p50Ms": 34.24,
+      "p90Ms": 80.4,
+      "p95Ms": 83.12,
+      "p99Ms": 85.93
+    },
+    "statusDistribution": {
+      "200": 30
+    },
+    "errorDistribution": {}
+  },
+  "coldRequest": {
+    "latencyMs": 122.41,
+    "statusCode": 200,
+    "success": true
+  },
+  "warmBenchmark": {
+    "requests": 30,
+    "concurrency": 5,
+    "avgLatencyMs": 39.94,
+    "p50LatencyMs": 34.24,
+    "p95LatencyMs": 83.12,
+    "throughputRps": 117.66,
+    "statusDistribution": {
+      "200": 30
+    }
+  },
+  "comparison": {
+    "coldLatencyMs": 122.41,
+    "warmAvgLatencyMs": 39.94,
+    "speedupRatio": 3.06,
+    "latencyReductionPct": 67.37
+  }
+}

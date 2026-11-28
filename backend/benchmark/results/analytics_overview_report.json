@@ -1,0 +1,122 @@
+{
+  "scenario": "analytics_overview",
+  "description": "Analytics overview endpoint (Redis cache-enabled, 60s TTL)",
+  "timestamp": "2026-11-28T13:22:12.887Z",
+  "target": {
+    "url": "http://127.0.0.1:8081/metrics/overview",
+    "path": "/metrics/overview",
+    "method": "GET",
+    "headers": {
+      "x-api-key": "[REDACTED]"
+    }
+  },
+  "configuration": {
+    "requests": 50,
+    "concurrency": 5,
+    "timeoutMs": 5000
+  },
+  "stats": {
+    "totalRequests": 50,
+    "successfulRequests": 50,
+    "failedRequests": 0,
+    "throttledRequests": 0,
+    "successRatePct": 100,
+    "totalDurationMs": 712.99,
+    "throughputRps": 70.13,
+    "latencies": {
+      "minMs": 33.73,
+      "maxMs": 197.44,
+      "avgMs": 69.33,
+      "p50Ms": 62.04,
+      "p90Ms": 79.83,
+      "p95Ms": 144.24,
+      "p99Ms": 183.6
+    },
+    "statusDistribution": {
+      "200": 50
+    },
+    "errorDistribution": {}
+  },
+  "sampleResults": [
+    {
+      "latencyMs": 78.469,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 128.3698,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 157.2166,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 169.1919,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 197.4406,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 72.0805,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 68.6741,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 63.163,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 56.2848,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 60.1822,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    }
+  ]
+}

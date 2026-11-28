@@ -1,0 +1,126 @@
+{
+  "scenario": "rate_limit_probe",
+  "description": "Rate limiting burst evaluation measuring HTTP 429 throttling & latency under load",
+  "timestamp": "2026-11-28T13:22:16.332Z",
+  "target": {
+    "url": "http://127.0.0.1:8081/health",
+    "path": "/health",
+    "method": "GET",
+    "headers": {}
+  },
+  "configuration": {
+    "requests": 45,
+    "concurrency": 10,
+    "timeoutMs": 5000
+  },
+  "stats": {
+    "totalRequests": 45,
+    "successfulRequests": 5,
+    "failedRequests": 40,
+    "throttledRequests": 40,
+    "successRatePct": 11.11,
+    "totalDurationMs": 178.02,
+    "throughputRps": 252.78,
+    "latencies": {
+      "minMs": 23.94,
+      "maxMs": 59.16,
+      "avgMs": 37.52,
+      "p50Ms": 36.21,
+      "p90Ms": 49.58,
+      "p95Ms": 56.21,
+      "p99Ms": 58.72
+    },
+    "statusDistribution": {
+      "200": 5,
+      "429": 40
+    },
+    "errorDistribution": {}
+  },
+  "sampleResults": [
+    {
+      "latencyMs": 58.166,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 59.156,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 54.2369,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 56.7062,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 54.008,
+      "statusCode": 200,
+      "success": true,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 23.9441,
+      "statusCode": 429,
+      "success": false,
+      "headers": {
+        "retry-after": "54",
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 26.5163,
+      "statusCode": 429,
+      "success": false,
+      "headers": {
+        "retry-after": "54",
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 28.8597,
+      "statusCode": 429,
+      "success": false,
+      "headers": {
+        "retry-after": "54",
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 30.7967,
+      "statusCode": 429,
+      "success": false,
+      "headers": {
+        "retry-after": "54",
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "latencyMs": 32.2415,
+      "statusCode": 429,
+      "success": false,
+      "headers": {
+        "retry-after": "54",
+        "content-type": "application/json; charset=utf-8"
+      }
+    }
+  ]
+}

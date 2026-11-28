@@ -137,7 +137,8 @@ export class CacheService {
     const client = this.#getClient();
     if (!client) return 0;
 
-    const fullPattern = this.#toKey(pattern);
+    const keyPrefix = client.options?.keyPrefix || '';
+    const fullPattern = `*${this.prefix}${pattern}*`;
     let deletedCount = 0;
 
     try {
@@ -146,7 +147,10 @@ export class CacheService {
         const [nextCursor, keys] = await client.scan(cursor, 'MATCH', fullPattern, 'COUNT', 100);
         cursor = nextCursor;
         if (keys && keys.length > 0) {
-          await client.del(...keys);
+          const keysToDel = keyPrefix
+            ? keys.map((k) => (k.startsWith(keyPrefix) ? k.slice(keyPrefix.length) : k))
+            : keys;
+          await client.del(...keysToDel);
           deletedCount += keys.length;
         }
       } while (cursor !== '0');
