@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import request from 'supertest';
 import app from '../src/app.js';
 import { query, closePool } from '../src/config/database.js';
+import { closeRedis } from '../src/config/redis.js';
 import { poll } from '../src/services/delivery/dispatcher.js';
 import { recoverExpiredLeases } from '../src/services/resilience/leaseReaper.js';
 import config from '../src/config/index.js';
@@ -633,6 +634,7 @@ async function run() {
   } finally {
     mockServer.close();
     await closePool();
+    await closeRedis().catch(() => {});
   }
 
   console.log('=== ACCEPTANCE TEST SUMMARY ===');
@@ -643,6 +645,7 @@ async function run() {
   console.log(`Total: ${results.length}, Passed: ${results.filter((r) => r.passed).length}, Failed: ${results.filter((r) => !r.passed).length}`);
   if (allPassed) {
     console.log('\n>>> ALL 8 ACCEPTANCE SCENARIOS PASSED SUCCESSFULLY! <<<\n');
+    process.exit(0);
   } else {
     console.error('\n>>> SOME ACCEPTANCE SCENARIOS FAILED! <<<\n');
     process.exit(1);
