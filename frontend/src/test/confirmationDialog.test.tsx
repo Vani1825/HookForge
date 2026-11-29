@@ -135,7 +135,7 @@ describe('ConfirmationDialog Component', () => {
       )
 
       const deleteBtn = screen.getByRole('button', { name: 'Delete' })
-      expect(deleteBtn.className).toContain('bg-[#E76B64]')
+      expect(deleteBtn.className).toContain('bg-[#DC2626]')
 
       rerender(
         <ConfirmationDialog
@@ -149,7 +149,7 @@ describe('ConfirmationDialog Component', () => {
       )
 
       const pauseBtn = screen.getByRole('button', { name: 'Pause' })
-      expect(pauseBtn.className).toContain('bg-[#E5B34B]')
+      expect(pauseBtn.className).toContain('bg-[#D97706]')
 
       rerender(
         <ConfirmationDialog
@@ -163,7 +163,7 @@ describe('ConfirmationDialog Component', () => {
       )
 
       const proceedBtn = screen.getByRole('button', { name: 'Proceed' })
-      expect(proceedBtn.className).toContain('bg-[#5277D9]')
+      expect(proceedBtn.className).toContain('bg-[#0F766E]')
     })
 
     it('enforces loading state, disables buttons, and prevents duplicate submissions', async () => {

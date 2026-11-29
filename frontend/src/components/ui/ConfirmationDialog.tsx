@@ -102,23 +102,23 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
     switch (variant) {
       case 'danger':
         return {
-          iconBg: 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20',
-          defaultIcon: <Trash2 className="w-5 h-5 text-[#E76B64]" />,
+          iconBg: 'bg-red-50 text-[#DC2626] border border-red-200',
+          defaultIcon: <Trash2 className="w-5 h-5 text-[#DC2626]" />,
           btnVariant: 'danger' as const,
         }
       case 'warning':
         return {
-          iconBg: 'bg-[#FDF8EB] text-[#B48418] border border-[#E5B34B]/30',
-          defaultIcon: <AlertTriangle className="w-5 h-5 text-[#B48418]" />,
+          iconBg: 'bg-amber-50 text-[#D97706] border border-amber-200',
+          defaultIcon: <AlertTriangle className="w-5 h-5 text-[#D97706]" />,
           btnVariant: 'primary' as const,
           customConfirmClass:
-            'bg-[#E5B34B] hover:bg-[#D4A23A] text-white border border-[#E5B34B] focus-visible:ring-[#E5B34B]',
+            'bg-[#D97706] hover:bg-[#B45309] text-white border border-[#D97706] focus-visible:ring-[#D97706]',
         }
       case 'neutral':
       default:
         return {
-          iconBg: 'bg-[#EAF0FF] text-[#5277D9] border border-[#5277D9]/20',
-          defaultIcon: <Info className="w-5 h-5 text-[#5277D9]" />,
+          iconBg: 'bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]',
+          defaultIcon: <Info className="w-5 h-5 text-[#0F766E]" />,
           btnVariant: 'primary' as const,
         }
     }
@@ -131,7 +131,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-fade-in"
+        className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity animate-fade-in"
         onClick={handleBackdropClick}
         aria-hidden="true"
       />
@@ -142,7 +142,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
         aria-modal="true"
         aria-labelledby="confirmation-dialog-title"
         aria-describedby="confirmation-dialog-description"
-        className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-[#E7E8EC] z-10 flex flex-col my-auto overflow-hidden animate-scale-up text-left"
+        className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-[#E2E8F0] z-10 flex flex-col my-auto overflow-hidden animate-scale-up text-left"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Variant Icon & Close Button */}
@@ -159,7 +159,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
             <div className="min-w-0 pt-0.5">
               <h2
                 id="confirmation-dialog-title"
-                className="text-base font-bold text-[#202938] leading-tight"
+                className="text-base font-bold text-[#0F172A] leading-tight"
               >
                 {title}
               </h2>
@@ -170,7 +170,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
             onClick={onClose}
             disabled={isLoading}
             aria-label="Close dialog"
-            className="text-[#64748B] hover:text-[#202938] rounded-lg p-1.5 hover:bg-[#F7F6F2] transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
+            className="text-[#64748B] hover:text-[#0F172A] rounded-lg p-1.5 hover:bg-[#F8FAFC] transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
           >
             <X className="w-4 h-4" />
           </button>
@@ -191,9 +191,9 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
           {error && (
             <div
               role="alert"
-              className="p-3 bg-[#FDF1F0] border border-[#E76B64]/25 rounded-xl flex items-start gap-2 text-xs text-[#E76B64] animate-fade-in"
+              className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-[#DC2626] animate-fade-in"
             >
-              <AlertCircle className="w-4 h-4 text-[#E76B64] shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
               <span className="leading-relaxed flex-1">{error}</span>
             </div>
           )}
@@ -203,7 +203,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 sm:p-5 pt-3 bg-[#F7F6F2] border-t border-[#E7E8EC] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
+        <div className="p-4 sm:p-5 pt-3 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"

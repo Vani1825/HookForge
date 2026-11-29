@@ -16,7 +16,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="w-full space-y-1.5 text-left">
         {label && (
-          <label htmlFor={inputId} className="block text-xs font-semibold text-[#202938]">
+          <label htmlFor={inputId} className="block text-xs font-semibold text-[#0F172A]">
             {label}
           </label>
         )}
@@ -30,12 +30,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             ref={ref}
             className={cn(
-              'block w-full rounded-lg border bg-white px-3 py-2 text-sm text-[#202938] placeholder-[#94A3B8]',
-              'border-[#E7E8EC] focus:border-[#5277D9] focus:outline-none focus:ring-1 focus:ring-[#5277D9]',
-              'disabled:cursor-not-allowed disabled:bg-[#F7F6F2] disabled:text-[#64748B]',
+              'block w-full rounded-lg border bg-white px-3 py-2 text-sm text-[#0F172A] placeholder-[#94A3B8]',
+              'border-[#E2E8F0] focus:border-[#0F766E] focus:outline-none focus:ring-1 focus:ring-[#0F766E]',
+              'disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]',
               leftIcon && 'pl-9',
               rightIcon && 'pr-9',
-              error && 'border-[#E76B64] focus:border-[#E76B64] focus:ring-[#E76B64]',
+              error && 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]',
               className
             )}
             {...props}
@@ -46,7 +46,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             </div>
           )}
         </div>
-        {error && <p className="text-xs text-[#E76B64] font-medium">{error}</p>}
+        {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
         {helperText && !error && <p className="text-xs text-[#64748B]">{helperText}</p>}
       </div>
     )
@@ -68,7 +68,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <div className="w-full space-y-1.5 text-left">
         {label && (
-          <label htmlFor={selectId} className="block text-xs font-semibold text-[#202938]">
+          <label htmlFor={selectId} className="block text-xs font-semibold text-[#0F172A]">
             {label}
           </label>
         )}
@@ -76,17 +76,17 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
           id={selectId}
           ref={ref}
           className={cn(
-            'block w-full rounded-lg border bg-white px-3 py-2 text-sm text-[#202938]',
-            'border-[#E7E8EC] focus:border-[#5277D9] focus:outline-none focus:ring-1 focus:ring-[#5277D9]',
-            'disabled:cursor-not-allowed disabled:bg-[#F7F6F2] disabled:text-[#64748B]',
-            error && 'border-[#E76B64] focus:border-[#E76B64] focus:ring-[#E76B64]',
+            'block w-full rounded-lg border bg-white px-3 py-2 text-sm text-[#0F172A]',
+            'border-[#E2E8F0] focus:border-[#0F766E] focus:outline-none focus:ring-1 focus:ring-[#0F766E]',
+            'disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]',
+            error && 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]',
             className
           )}
           {...props}
         >
           {children}
         </select>
-        {error && <p className="text-xs text-[#E76B64] font-medium">{error}</p>}
+        {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
         {helperText && !error && <p className="text-xs text-[#64748B]">{helperText}</p>}
       </div>
     )

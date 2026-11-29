@@ -176,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile / Tablet Backdrop Overlay */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs lg:hidden transition-opacity duration-300"
+          className="fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-xs lg:hidden transition-opacity duration-300"
           onClick={onClose}
           aria-hidden="true"
         />
@@ -186,7 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         aria-label="Sidebar Navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 bg-white border-r border-[#E7E8EC] flex flex-col justify-between transition-all duration-300 ease-in-out lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 overflow-x-hidden',
+          'fixed inset-y-0 left-0 z-50 bg-[#111827] border-r border-gray-800 text-slate-300 flex flex-col justify-between transition-all duration-300 ease-in-out lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 overflow-x-hidden',
           isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:shadow-none',
           isCollapsed ? 'lg:w-20' : 'lg:w-64',
           'w-72 max-w-[85vw] lg:max-w-none'
@@ -196,7 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex-1 flex flex-col min-h-0 overflow-y-auto overflow-x-hidden">
           <div
             className={cn(
-              'h-16 flex items-center border-b border-[#E7E8EC] transition-all px-4 sm:px-5 justify-between',
+              'h-16 flex items-center border-b border-gray-800 transition-all px-4 sm:px-5 justify-between',
               isCollapsed && 'lg:justify-center lg:px-4'
             )}
           >
@@ -208,13 +208,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="flex items-center gap-2.5 group shrink-0"
               title="HookForge Home"
             >
-              <div className="w-8 h-8 rounded-lg bg-[#5277D9] text-white flex items-center justify-center shadow-xs group-hover:bg-[#4366C4] transition-colors shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shadow-xs group-hover:bg-[#0D655E] transition-colors shrink-0">
                 <Flame className="w-5 h-5 text-white" />
               </div>
 
               <span
                 className={cn(
-                  'font-bold text-[#202938] tracking-tight text-base leading-none whitespace-nowrap',
+                  'font-bold text-white tracking-tight text-base leading-none whitespace-nowrap',
                   isCollapsed ? 'block lg:hidden' : 'block'
                 )}
               >
@@ -228,7 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={onToggleCollapse}
                 className={cn(
-                  'hidden lg:flex items-center justify-center p-1.5 rounded-lg text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] transition-colors cursor-pointer',
+                  'hidden lg:flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-gray-800/80 transition-colors cursor-pointer',
                   isCollapsed && 'hidden'
                 )}
                 title="Collapse sidebar (desktop)"
@@ -241,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* Mobile / Tablet close drawer button */}
             <button
               onClick={onClose}
-              className="lg:hidden text-[#64748B] hover:text-[#202938] p-1.5 rounded-lg hover:bg-[#F7F6F2] transition-colors cursor-pointer"
+              className="lg:hidden text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-gray-800 transition-colors cursor-pointer"
               aria-label="Close sidebar drawer"
             >
               <X className="w-5 h-5" />
@@ -258,7 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {/* Group Title: always visible on mobile drawer; hidden only when desktop is collapsed */}
                 <div
                   className={cn(
-                    'px-3 text-3xs font-bold text-[#64748B] tracking-wider uppercase mb-1.5 select-none',
+                    'px-3 text-3xs font-bold text-slate-400 tracking-wider uppercase mb-1.5 select-none',
                     isCollapsed ? 'block lg:hidden' : 'block'
                   )}
                 >
@@ -268,7 +268,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {/* Divider when desktop is collapsed */}
                 <div
                   className={cn(
-                    'h-px bg-[#E7E8EC] my-2 mx-2 hidden',
+                    'h-px bg-gray-800 my-2 mx-2 hidden',
                     isCollapsed && 'lg:block'
                   )}
                 />
@@ -290,8 +290,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ? 'px-3 py-2 justify-between lg:justify-center lg:p-2.5'
                             : 'justify-between px-3 py-2',
                           isActive
-                            ? 'bg-[#EAF0FF] text-[#5277D9] font-semibold shadow-2xs'
-                            : 'text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2]'
+                            ? 'bg-[#0F766E] text-white font-semibold shadow-xs'
+                            : 'text-slate-300 hover:text-white hover:bg-gray-800/80'
                         )
                       }
                     >
@@ -307,8 +307,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               className={cn(
                                 'w-4 h-4 shrink-0 transition-colors',
                                 isActive
-                                  ? 'text-[#5277D9]'
-                                  : 'text-[#64748B] group-hover:text-[#202938]'
+                                  ? 'text-white'
+                                  : 'text-slate-400 group-hover:text-slate-200'
                               )}
                             />
                             <span
@@ -328,8 +328,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 'px-1.5 py-0.2 text-3xs rounded-full font-bold shrink-0 ml-2 border',
                                 isCollapsed && 'lg:hidden',
                                 isActive
-                                  ? 'bg-[#E76B64] text-white border-[#E76B64]'
-                                  : 'bg-[#E76B64]/10 text-[#E76B64] border-[#E76B64]/20 group-hover:bg-[#E76B64]/20'
+                                  ? 'bg-white/20 text-white border-transparent'
+                                  : 'bg-[#DC2626] text-white border-[#DC2626]'
                               )}
                             >
                               {item.badge}
@@ -338,7 +338,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                           {/* Collapsed dot badge only on desktop when collapsed */}
                           {isCollapsed && item.badge && (
-                            <span className="hidden lg:block absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E76B64]" />
+                            <span className="hidden lg:block absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#DC2626]" />
                           )}
                         </>
                       )}
@@ -352,11 +352,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Collapsed Expand Trigger (Desktop Only) */}
         {isCollapsed && onToggleCollapse && (
-          <div className="hidden lg:flex justify-center p-2 border-t border-[#E7E8EC]">
+          <div className="hidden lg:flex justify-center p-2 border-t border-gray-800">
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="p-2 rounded-lg text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-gray-800 transition-colors cursor-pointer"
               title="Expand sidebar"
               aria-label="Expand sidebar"
             >
@@ -366,7 +366,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {/* Bottom System Status Panel (Real-time telemetry) */}
-        <div className="border-t border-[#E7E8EC] bg-white p-2 shrink-0">
+        <div className="border-t border-gray-800 bg-[#111827] p-2 shrink-0">
           {/* Collapsed view only on desktop when collapsed */}
           <div
             className={cn(
@@ -379,13 +379,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={cn(
                 'w-2 h-2 rounded-full border',
                 isDbUp
-                  ? 'bg-[#159B78] border-[#159B78]/40 shadow-xs'
+                  ? 'bg-[#059669] border-[#059669]/40 shadow-xs'
                   : isChecking
-                  ? 'bg-[#E5B34B] border-[#E5B34B]/40 animate-pulse'
-                  : 'bg-[#E76B64] border-[#E76B64]/40'
+                  ? 'bg-[#D97706] border-[#D97706]/40 animate-pulse'
+                  : 'bg-[#DC2626] border-[#DC2626]/40'
               )}
             />
-            <span className="text-3xs text-[#64748B] font-mono leading-none">
+            <span className="text-3xs text-slate-400 font-mono leading-none">
               {isDbUp ? 'UP' : isChecking ? '...' : 'OFF'}
             </span>
           </div>
@@ -394,55 +394,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <NavLink
             to="/monitoring"
             className={cn(
-              'block p-2 rounded-md bg-[#F7F6F2] hover:bg-[#F0EFEA] border border-[#E7E8EC] space-y-1.5 text-3xs transition-colors group cursor-pointer',
+              'block p-2 rounded-lg bg-gray-800/60 hover:bg-gray-800 border border-gray-700/60 space-y-1.5 text-3xs transition-colors group cursor-pointer',
               isCollapsed && 'lg:hidden'
             )}
             title="View detailed Redis & System Monitoring"
           >
-            <div className="flex items-center justify-between text-[#64748B]">
-              <span className="font-semibold uppercase tracking-wider text-3xs text-[#64748B] select-none group-hover:text-[#5277D9]">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="font-semibold uppercase tracking-wider text-3xs text-slate-400 select-none group-hover:text-[#14B8A6]">
                 SYSTEM STATUS
               </span>
               <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap">
                 <span
                   className={cn(
                     'w-1.5 h-1.5 rounded-full inline-block shrink-0',
-                    isHealthy ? 'bg-[#159B78]' : isChecking ? 'bg-[#E5B34B]' : 'bg-[#E76B64]'
+                    isHealthy ? 'bg-[#059669]' : isChecking ? 'bg-[#D97706]' : 'bg-[#DC2626]'
                   )}
                 />
-                <span className={cn(isHealthy ? 'text-[#159B78]' : isChecking ? 'text-[#E5B34B]' : 'text-[#E76B64]')}>
+                <span className={cn(isHealthy ? 'text-[#059669]' : isChecking ? 'text-[#D97706]' : 'text-[#DC2626]')}>
                   {isHealthy ? 'Healthy' : isChecking ? 'Checking' : 'Degraded'}
                 </span>
               </span>
             </div>
 
-            <div className="space-y-1 pt-1 border-t border-[#E7E8EC]/80">
-              <div className="flex items-center justify-between text-[#64748B]">
+            <div className="space-y-1 pt-1 border-t border-gray-700/60">
+              <div className="flex items-center justify-between text-slate-400">
                 <span>Database</span>
-                <span className={cn('font-medium whitespace-nowrap', isDbUp ? 'text-[#159B78]' : 'text-[#E76B64]')}>
+                <span className={cn('font-medium whitespace-nowrap', isDbUp ? 'text-[#059669]' : 'text-[#DC2626]')}>
                   {isDbUp ? 'Connected' : isChecking ? 'Checking...' : 'Offline'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-[#64748B]">
+              <div className="flex items-center justify-between text-slate-400">
                 <span>Redis Cache</span>
                 <span
                   className={cn(
                     'font-medium whitespace-nowrap',
                     isRedisUp
-                      ? 'text-[#159B78]'
+                      ? 'text-[#059669]'
                       : isRedisDisabled
-                      ? 'text-[#64748B]'
-                      : 'text-[#E5B34B]'
+                      ? 'text-slate-400'
+                      : 'text-[#D97706]'
                   )}
                 >
                   {isRedisUp ? 'Active' : isRedisDisabled ? 'Disabled' : 'Fallback'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-[#64748B]">
+              <div className="flex items-center justify-between text-slate-400">
                 <span>Delivery Engine</span>
-                <span className={cn('font-medium whitespace-nowrap', isDbUp ? 'text-[#202938]' : 'text-[#E76B64]')}>
+                <span className={cn('font-medium whitespace-nowrap', isDbUp ? 'text-slate-200' : 'text-[#DC2626]')}>
                   {isDbUp ? 'Active' : 'Halted'}
                 </span>
               </div>

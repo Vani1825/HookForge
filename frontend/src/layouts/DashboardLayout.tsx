@@ -30,7 +30,7 @@ export const DashboardLayout: React.FC = () => {
   }, [])
 
   return (
-    <div className="min-h-screen bg-[#F7F6F2] flex">
+    <div className="min-h-screen bg-[#F8FAFC] flex">
       {/* Sidebar Navigation */}
       <Sidebar
         isOpen={mobileMenuOpen}
@@ -43,16 +43,16 @@ export const DashboardLayout: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Persistent Demo Mode Banner */}
         {mode === 'demo' ? (
-          <div className="bg-[#EAF0FF] border-b border-[#DCE5FA] px-3 sm:px-4 py-2 sm:py-1.5 text-xs text-[#202938] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
+          <div className="bg-[#F0FDFA] border-b border-[#CCFBF1] px-3 sm:px-4 py-2 sm:py-1.5 text-xs text-[#0F172A] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-[#5277D9] shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
               <span>
                 <strong>Demo Mode Active:</strong> Displaying simulated fixtures with full stateful interactions. No network requests are sent to the backend.
               </span>
             </div>
             <button
               onClick={toggleMode}
-              className="text-2xs font-semibold text-[#5277D9] hover:text-[#4366C4] underline underline-offset-2 ml-0 sm:ml-2 cursor-pointer shrink-0 self-start sm:self-auto"
+              className="text-2xs font-semibold text-[#0F766E] hover:text-[#0D655E] underline underline-offset-2 ml-0 sm:ml-2 cursor-pointer shrink-0 self-start sm:self-auto"
             >
               Switch to Live API Mode &rarr;
             </button>
@@ -60,9 +60,9 @@ export const DashboardLayout: React.FC = () => {
         ) : (
           /* Live Mode Status Banner when backend is down */
           backendHealth.status === 'down' && (
-            <div className="bg-[#E76B64]/10 border-b border-[#E76B64]/25 px-3 sm:px-4 py-2 text-xs text-[#202938] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="bg-red-50 border-b border-red-200 px-3 sm:px-4 py-2 text-xs text-[#0F172A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-[#E76B64] shrink-0" />
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
                 <span>
                   <strong>Backend Unavailable:</strong> Unable to connect to HookForge server. (
                   {backendHealth.error || 'Connection refused'}). Switch to Demo Mode to explore with simulated fixtures.
@@ -71,14 +71,14 @@ export const DashboardLayout: React.FC = () => {
               <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
                 <button
                   onClick={() => checkHealth()}
-                  className="inline-flex items-center gap-1 text-2xs font-medium text-[#E76B64] hover:text-white bg-[#E76B64]/20 hover:bg-[#E76B64] px-2 py-0.5 rounded cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1 text-2xs font-medium text-[#DC2626] hover:text-white bg-red-100 hover:bg-[#DC2626] px-2 py-0.5 rounded cursor-pointer transition-colors"
                 >
                   <RefreshCw className="w-2.5 h-2.5" />
                   <span>Retry</span>
                 </button>
                 <button
                   onClick={toggleMode}
-                  className="text-2xs font-semibold text-[#5277D9] hover:text-[#4366C4] underline underline-offset-2 cursor-pointer"
+                  className="text-2xs font-semibold text-[#0F766E] hover:text-[#0D655E] underline underline-offset-2 cursor-pointer"
                 >
                   Switch to Demo Mode
                 </button>

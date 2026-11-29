@@ -48,7 +48,7 @@ export const Drawer: React.FC<DrawerProps> = ({
     <div className="fixed inset-0 z-50 overflow-hidden">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity duration-200"
+        className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity duration-200"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -59,20 +59,20 @@ export const Drawer: React.FC<DrawerProps> = ({
           role="dialog"
           aria-modal="true"
           className={cn(
-            'w-screen bg-white shadow-2xl border-l border-[#E7E8EC] flex flex-col justify-between transform transition duration-300 ease-in-out',
+            'w-screen bg-white shadow-2xl border-l border-[#E2E8F0] flex flex-col justify-between transform transition duration-300 ease-in-out',
             widthClasses[width]
           )}
         >
           {/* Header */}
-          <div className="p-4 sm:p-5 border-b border-[#E7E8EC] flex items-start justify-between bg-[#F7F6F2] gap-2">
+          <div className="p-4 sm:p-5 border-b border-[#E2E8F0] flex items-start justify-between bg-[#F8FAFC] gap-2">
             <div className="min-w-0 pr-2">
-              <h2 className="text-base font-semibold text-[#202938] truncate">{title}</h2>
+              <h2 className="text-base font-semibold text-[#0F172A] truncate">{title}</h2>
               {subtitle && <p className="text-xs text-[#64748B] mt-0.5 truncate">{subtitle}</p>}
             </div>
             <button
               onClick={onClose}
               aria-label="Close drawer"
-              className="text-[#64748B] hover:text-[#202938] rounded-lg p-1.5 hover:bg-white transition-colors cursor-pointer shrink-0"
+              className="text-[#64748B] hover:text-[#0F172A] rounded-lg p-1.5 hover:bg-white transition-colors cursor-pointer shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
@@ -83,7 +83,7 @@ export const Drawer: React.FC<DrawerProps> = ({
 
           {/* Footer */}
           {footer && (
-            <div className="p-3 sm:p-4 px-4 sm:px-6 bg-[#F7F6F2] border-t border-[#E7E8EC] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+            <div className="p-3 sm:p-4 px-4 sm:px-6 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-wrap items-center justify-end gap-2 sm:gap-3">
               {footer}
             </div>
           )}

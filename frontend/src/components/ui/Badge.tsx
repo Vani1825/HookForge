@@ -14,22 +14,22 @@ export const Badge: React.FC<BadgeProps> = ({
   ...props
 }) => {
   const variantStyles = {
-    default: 'bg-[#F7F6F2] text-[#202938] border-[#E7E8EC]',
-    slate: 'bg-slate-100 text-[#202938] border-[#E7E8EC]',
-    success: 'bg-[#159B78]/10 text-[#159B78] border-[#159B78]/25',
-    warning: 'bg-[#E5B34B]/15 text-[#B8871E] border-[#E5B34B]/30',
-    danger: 'bg-[#E76B64]/10 text-[#E76B64] border-[#E76B64]/25',
-    info: 'bg-[#EAF0FF] text-[#5277D9] border-[#DCE5FA]',
+    default: 'bg-[#F8FAFC] text-[#0F172A] border-[#E2E8F0]',
+    slate: 'bg-slate-100 text-[#0F172A] border-[#E2E8F0]',
+    success: 'bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]',
+    warning: 'bg-[#FFFBEB] text-[#D97706] border-[#FDE68A]',
+    danger: 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]',
+    info: 'bg-[#F0FDFA] text-[#0F766E] border-[#CCFBF1]',
     purple: 'bg-purple-50 text-purple-700 border-purple-200',
   }
 
   const dotColors = {
     default: 'bg-[#64748B]',
-    slate: 'bg-[#202938]',
-    success: 'bg-[#159B78]',
-    warning: 'bg-[#E5B34B]',
-    danger: 'bg-[#E76B64]',
-    info: 'bg-[#5277D9]',
+    slate: 'bg-[#0F172A]',
+    success: 'bg-[#059669]',
+    warning: 'bg-[#D97706]',
+    danger: 'bg-[#DC2626]',
+    info: 'bg-[#0F766E]',
     purple: 'bg-purple-500',
   }
 

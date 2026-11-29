@@ -73,12 +73,12 @@ export const Header: React.FC<HeaderProps> = ({
   const isEndpointsPage = location.pathname === '/endpoints'
 
   return (
-    <header className="h-16 bg-white border-b border-[#E7E8EC] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+    <header className="h-16 bg-white border-b border-[#E2E8F0] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
       {/* Left: Mobile/Tablet Drawer Trigger & Breadcrumbs */}
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <button
           onClick={onOpenMobileMenu}
-          className="lg:hidden p-2 text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] rounded-lg cursor-pointer shrink-0 transition-colors"
+          className="lg:hidden p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg cursor-pointer shrink-0 transition-colors"
           aria-label="Open navigation menu"
         >
           <Menu className="w-5 h-5" />
@@ -90,11 +90,11 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="text-[#CBD5E1] shrink-0">/</span>
           <span className="font-medium text-[#64748B] hidden lg:inline shrink-0">{section}</span>
           <span className="text-[#CBD5E1] hidden lg:inline shrink-0">/</span>
-          <span className="font-semibold text-[#202938] truncate">{title}</span>
+          <span className="font-semibold text-[#0F172A] truncate">{title}</span>
         </nav>
 
         {/* Mobile Page Title */}
-        <span className="sm:hidden font-bold text-sm text-[#202938] truncate">
+        <span className="sm:hidden font-bold text-sm text-[#0F172A] truncate">
           {title}
         </span>
       </div>
@@ -104,13 +104,13 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#64748B] bg-[#F7F6F2] border border-[#E7E8EC] rounded-lg hover:border-[#D1D5DB] hover:bg-white transition-all cursor-pointer text-left"
+          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg hover:border-[#CBD5E1] hover:bg-white transition-all cursor-pointer text-left"
           title="Search endpoints, events, deliveries (⌘K / Ctrl+K)"
           aria-label="Open search dialog"
         >
           <Search className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
           <span className="flex-1 truncate">Quick search...</span>
-          <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-3xs font-semibold bg-white text-[#64748B] border border-[#E7E8EC] rounded shadow-2xs">
+          <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-3xs font-semibold bg-white text-[#64748B] border border-[#E2E8F0] rounded shadow-2xs">
             ⌘K
           </kbd>
         </button>
@@ -146,20 +146,20 @@ export const Header: React.FC<HeaderProps> = ({
           </Button>
         )}
 
-        <div className="h-4 w-px bg-[#E7E8EC] mx-0.5" />
+        <div className="h-4 w-px bg-[#E2E8F0] mx-0.5" />
 
         {/* In-App Notifications Bell */}
         <button
           type="button"
           onClick={togglePanel}
-          className="relative p-2 text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] rounded-lg transition-colors cursor-pointer"
+          className="relative p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
           aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
           aria-expanded={isPanelOpen}
           title={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Notifications'}
         >
           <Bell className="w-4 h-4 text-[#64748B]" />
           {unreadCount > 0 && (
-            <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-4xs font-bold text-white bg-[#E76B64] rounded-full shadow-2xs border-2 border-white leading-none">
+            <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-4xs font-bold text-white bg-[#DC2626] rounded-full shadow-2xs border-2 border-white leading-none">
               {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
@@ -173,7 +173,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => setUserMenuOpen((prev) => !prev)}
-            className="w-8 h-8 rounded-full bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA] hover:border-[#5277D9] flex items-center justify-center font-bold text-xs select-none shadow-2xs shrink-0 cursor-pointer transition-colors"
+            className="w-8 h-8 rounded-full bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1] hover:border-[#0F766E] flex items-center justify-center font-bold text-xs select-none shadow-2xs shrink-0 cursor-pointer transition-colors"
             title={user ? `${user.fullName} (${currentWorkspace?.name || 'Workspace'})` : 'Developer Workspace'}
             aria-label="User Account Menu"
             aria-expanded={userMenuOpen}
@@ -195,16 +195,16 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setUserMenuOpen(false)}
                 aria-hidden="true"
               />
-              <div className="absolute right-0 top-10 z-50 w-64 bg-white border border-[#E7E8EC] rounded-xl shadow-xl py-2 px-3 text-xs space-y-2">
-                <div className="border-b border-[#E7E8EC] pb-2">
-                  <p className="font-bold text-[#202938] truncate">{user?.fullName || 'Developer Admin'}</p>
+              <div className="absolute right-0 top-10 z-50 w-64 bg-white border border-[#E2E8F0] rounded-xl shadow-xl py-2 px-3 text-xs space-y-2">
+                <div className="border-b border-[#E2E8F0] pb-2">
+                  <p className="font-bold text-[#0F172A] truncate">{user?.fullName || 'Developer Admin'}</p>
                   <p className="text-2xs text-[#64748B] truncate">{user?.email || 'developer@hookforge.dev'}</p>
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA]">
+                    <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1]">
                       {currentWorkspace?.name || 'Default Workspace'}
                     </span>
                     {currentWorkspace?.role && (
-                      <span className="text-3xs font-semibold px-1.5 py-0.5 rounded-md bg-[#F7F6F2] text-[#64748B]">
+                      <span className="text-3xs font-semibold px-1.5 py-0.5 rounded-md bg-[#F8FAFC] text-[#64748B]">
                         {currentWorkspace.role}
                       </span>
                     )}
@@ -215,7 +215,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <Link
                     to="/settings"
                     onClick={() => setUserMenuOpen(false)}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] transition-colors"
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] transition-colors"
                   >
                     <SettingsIcon className="w-3.5 h-3.5" />
                     <span>Workspace Settings</span>
@@ -224,7 +224,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[#E76B64] hover:bg-[#FDF1F0] transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[#DC2626] hover:bg-red-50 transition-colors cursor-pointer text-left"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Sign Out</span>
@@ -241,7 +241,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onOpenSearch}
-          className="p-2 text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] rounded-lg transition-colors cursor-pointer"
+          className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
           title="Search (⌘K)"
           aria-label="Open search"
         >
@@ -252,7 +252,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenAddEndpoint}
-            className="p-2 rounded-lg bg-[#5277D9] text-white hover:bg-[#4366C4] transition-colors cursor-pointer shadow-xs flex items-center justify-center"
+            className="p-2 rounded-lg bg-[#0F766E] text-white hover:bg-[#0D655E] transition-colors cursor-pointer shadow-xs flex items-center justify-center"
             title="Add Endpoint"
             aria-label="Add Endpoint"
           >
@@ -262,7 +262,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenSendEvent}
-            className="p-2 rounded-lg bg-[#5277D9] text-white hover:bg-[#4366C4] transition-colors cursor-pointer shadow-xs flex items-center justify-center"
+            className="p-2 rounded-lg bg-[#0F766E] text-white hover:bg-[#0D655E] transition-colors cursor-pointer shadow-xs flex items-center justify-center"
             title="Send Test Event"
             aria-label="Send Test Event"
           >
@@ -274,14 +274,14 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={togglePanel}
-          className="relative p-2 text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] rounded-lg transition-colors cursor-pointer"
+          className="relative p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
           aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
           aria-expanded={isPanelOpen}
           title={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Notifications'}
         >
           <Bell className="w-4 h-4 text-[#64748B]" />
           {unreadCount > 0 && (
-            <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-4xs font-bold text-white bg-[#E76B64] rounded-full shadow-2xs border-2 border-white leading-none">
+            <span className="absolute top-1 right-1 flex items-center justify-center min-w-[16px] h-4 px-1 text-4xs font-bold text-white bg-[#DC2626] rounded-full shadow-2xs border-2 border-white leading-none">
               {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
@@ -291,7 +291,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => setMobileOverflowOpen((prev) => !prev)}
-            className="p-2 text-[#64748B] hover:text-[#202938] hover:bg-[#F7F6F2] rounded-lg transition-colors cursor-pointer"
+            className="p-2 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-lg transition-colors cursor-pointer"
             aria-label="More actions and settings"
             aria-expanded={mobileOverflowOpen}
           >
@@ -302,22 +302,22 @@ export const Header: React.FC<HeaderProps> = ({
             <>
               {/* Backdrop */}
               <div
-                className="fixed inset-0 z-40 bg-black/10"
+                className="fixed inset-0 z-40 bg-black/20"
                 onClick={() => setMobileOverflowOpen(false)}
                 aria-hidden="true"
               />
               {/* Dropdown Menu */}
               <div
-                className="absolute right-0 top-full mt-2 z-50 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-xl border border-[#E7E8EC] p-3 space-y-3 animate-fade-in text-xs text-left"
+                className="absolute right-0 top-full mt-2 z-50 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-xl border border-[#E2E8F0] p-3 space-y-3 animate-fade-in text-xs text-left"
                 onClick={(e) => e.stopPropagation()}
               >
                 {/* Header info */}
-                <div className="flex items-center justify-between pb-2 border-b border-[#E7E8EC]">
+                <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
                   <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-full bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA] flex items-center justify-center font-bold text-2xs shrink-0">
+                    <div className="w-6 h-6 rounded-full bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1] flex items-center justify-center font-bold text-2xs shrink-0">
                       DEV
                     </div>
-                    <span className="font-semibold text-[#202938] truncate">Developer Workspace</span>
+                    <span className="font-semibold text-[#0F172A] truncate">Developer Workspace</span>
                   </div>
                 </div>
 
@@ -332,21 +332,21 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
 
                 {/* Quick Actions */}
-                <div className="space-y-1 pt-1 border-t border-[#E7E8EC]">
+                <div className="space-y-1 pt-1 border-t border-[#E2E8F0]">
                   <button
                     type="button"
                     onClick={() => {
                       setMobileOverflowOpen(false)
                       togglePanel()
                     }}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[#F7F6F2] text-[#202938] font-medium transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[#F8FAFC] text-[#0F172A] font-medium transition-colors cursor-pointer text-left"
                   >
                     <div className="flex items-center gap-2">
-                      <Bell className="w-3.5 h-3.5 text-[#5277D9] shrink-0" />
+                      <Bell className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
                       <span>Notifications</span>
                     </div>
                     {unreadCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full text-4xs font-bold bg-[#E76B64] text-white">
+                      <span className="px-1.5 py-0.5 rounded-full text-4xs font-bold bg-[#DC2626] text-white">
                         {unreadCount}
                       </span>
                     )}
@@ -357,9 +357,9 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileOverflowOpen(false)
                       onOpenSendEvent()
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#F7F6F2] text-[#202938] font-medium transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#F8FAFC] text-[#0F172A] font-medium transition-colors cursor-pointer text-left"
                   >
-                    <Send className="w-3.5 h-3.5 text-[#5277D9] shrink-0" />
+                    <Send className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
                     <span>Send Test Event</span>
                   </button>
                   <button
@@ -368,15 +368,15 @@ export const Header: React.FC<HeaderProps> = ({
                       setMobileOverflowOpen(false)
                       onOpenAddEndpoint()
                     }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#F7F6F2] text-[#202938] font-medium transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#F8FAFC] text-[#0F172A] font-medium transition-colors cursor-pointer text-left"
                   >
-                    <Plus className="w-3.5 h-3.5 text-[#5277D9] shrink-0" />
+                    <Plus className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
                     <span>Add Webhook Endpoint</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#FDF1F0] text-[#E76B64] font-medium transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-red-50 text-[#DC2626] font-medium transition-colors cursor-pointer text-left"
                   >
                     <LogOut className="w-3.5 h-3.5 shrink-0" />
                     <span>Sign Out</span>

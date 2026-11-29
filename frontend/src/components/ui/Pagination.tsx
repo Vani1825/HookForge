@@ -61,19 +61,19 @@ export const Pagination: React.FC<PaginationProps> = ({
     <nav
       role="navigation"
       aria-label="Pagination Navigation"
-      className={`flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 px-3 sm:px-4 py-3 bg-white border-t border-[#E7E8EC] select-none ${className}`}
+      className={`flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 px-3 sm:px-4 py-3 bg-white border-t border-[#E2E8F0] select-none ${className}`}
     >
       {/* Record info & page size */}
       <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-3 text-xs text-[#64748B] w-full sm:w-auto">
         <span>
           Showing{' '}
-          <span className="font-semibold text-[#202938]">{startRecord}</span> to{' '}
-          <span className="font-semibold text-[#202938]">{endRecord}</span> of{' '}
-          <span className="font-semibold text-[#202938]">{totalRecords}</span> {itemName}
+          <span className="font-semibold text-[#0F172A]">{startRecord}</span> to{' '}
+          <span className="font-semibold text-[#0F172A]">{endRecord}</span> of{' '}
+          <span className="font-semibold text-[#0F172A]">{totalRecords}</span> {itemName}
         </span>
 
         {onPageSizeChange && (
-          <div className="flex items-center gap-1.5 pl-2 border-l border-[#E7E8EC]">
+          <div className="flex items-center gap-1.5 pl-2 border-l border-[#E2E8F0]">
             <label htmlFor="page-size-select" className="text-[#64748B]">
               Per page:
             </label>
@@ -83,7 +83,7 @@ export const Pagination: React.FC<PaginationProps> = ({
               disabled={isLoading}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
               aria-label={`Select number of ${itemName} per page`}
-              className="text-xs bg-[#F7F6F2] border border-[#E7E8EC] rounded px-2 py-1 text-[#202938] focus:outline-none focus:ring-1 focus:ring-[#5277D9] disabled:opacity-50"
+              className="text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded px-2 py-1 text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#0F766E] disabled:opacity-50"
             >
               {pageSizeOptions.map((opt) => (
                 <option key={opt} value={opt}>
@@ -131,8 +131,8 @@ export const Pagination: React.FC<PaginationProps> = ({
                 aria-current={isCurrent ? 'page' : undefined}
                 className={`w-7 h-7 text-xs rounded-md font-medium transition-colors cursor-pointer flex items-center justify-center ${
                   isCurrent
-                    ? 'bg-[#5277D9] text-white font-semibold shadow-2xs'
-                    : 'text-[#202938] hover:bg-[#EAF0FF] hover:text-[#5277D9]'
+                    ? 'bg-[#0F766E] text-white font-semibold shadow-2xs'
+                    : 'text-[#0F172A] hover:bg-[#F0FDFA] hover:text-[#0F766E]'
                 }`}
               >
                 {p}

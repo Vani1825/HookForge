@@ -36,15 +36,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
     const variantStyles = {
       primary:
-        'bg-[#5277D9] text-white hover:bg-[#4366C4] active:bg-[#3856AD] focus-visible:ring-[#5277D9] border border-[#5277D9] shadow-xs',
+        'bg-[#0F766E] text-white hover:bg-[#0D655E] active:bg-[#134E4A] focus-visible:ring-[#0F766E] border border-[#0F766E] shadow-xs',
       secondary:
-        'bg-[#EAF0FF] text-[#5277D9] hover:bg-[#DCE5FA] focus-visible:ring-[#5277D9] border border-[#DCE5FA]',
+        'bg-[#14B8A6] text-white hover:bg-[#0D9488] active:bg-[#0F766E] focus-visible:ring-[#14B8A6] border border-[#14B8A6] shadow-xs',
       outline:
-        'bg-white text-[#202938] hover:bg-[#F7F6F2] hover:border-[#D1D5DB] focus-visible:ring-[#5277D9] border border-[#E7E8EC] shadow-2xs',
+        'bg-white text-[#0F172A] hover:bg-[#F8FAFC] hover:border-[#CBD5E1] focus-visible:ring-[#0F766E] border border-[#E2E8F0] shadow-2xs',
       ghost:
-        'bg-transparent text-[#64748B] hover:bg-[#F7F6F2] hover:text-[#202938] focus-visible:ring-[#5277D9]',
+        'bg-transparent text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:ring-[#0F766E]',
       danger:
-        'bg-[#E76B64] text-white hover:bg-[#D9564F] active:bg-[#C94740] focus-visible:ring-[#E76B64] border border-[#E76B64] shadow-xs',
+        'bg-[#DC2626] text-white hover:bg-[#B91C1C] active:bg-[#991B1B] focus-visible:ring-[#DC2626] border border-[#DC2626] shadow-xs',
     }
 
     return (
