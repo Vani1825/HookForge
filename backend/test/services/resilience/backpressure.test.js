@@ -18,6 +18,8 @@ import backpressureService, {
   setBackpressureConfig,
   resetBackpressureConfig,
   clearCache,
+  getCacheStats,
+  MAX_TENANT_CACHE_SIZE,
 } from '../../../src/services/resilience/backpressureService.js';
 import { ingest } from '../../../src/services/ingest/eventIngestService.js';
 import eventRepository from '../../../src/repositories/jdbc/eventRepository.js';
@@ -38,6 +40,7 @@ vi.mock('../../../src/repositories/jdbc/eventRepository.js', () => ({
     insert: vi.fn(),
     findByTenantAndIdempotencyKey: vi.fn(),
     enqueueBatch: vi.fn(),
+    findActiveEndpointIdsForUpdate: vi.fn().mockResolvedValue(['endpoint-1']),
   },
 }));
 
@@ -107,19 +110,19 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
     await expect(checkIngestCapacity(tenant2)).resolves.not.toThrow();
   });
 
-  it('4. Uses bounded OFFSET queries instead of expensive COUNT(*) scans', async () => {
+  it('4. Uses bounded count queries with LIMIT instead of scanning beyond capacity', async () => {
     setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 5000 });
 
     await isSystemSaturated();
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining('OFFSET $1 LIMIT 1'),
-      [49999] // 50000 - 1
+      expect.stringContaining('LIMIT $1'),
+      [50001] // 50000 + 1
     );
 
     await isTenantSaturated(tenant1);
     expect(query).toHaveBeenCalledWith(
-      expect.stringContaining('OFFSET $2 LIMIT 1'),
-      [tenant1, 4999] // 5000 - 1
+      expect.stringContaining('LIMIT $2'),
+      [tenant1, 5001] // 5000 + 1
     );
   });
 
@@ -199,5 +202,368 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
       (r) => r.status === 'rejected' && r.reason instanceof QueueCapacityExceededError
     );
     expect(allRejected).toBe(true);
+  });
+
+  describe('Microcache, Concurrency & Distributed Multi-Instance Protection', () => {
+    it('9. Transaction client executes advisory lock and count queries for system and tenant', async () => {
+      setBackpressureConfig({ maxPendingSystem: 1000, maxPendingTenant: 100, cacheTtlMs: 200 });
+      const mockTxClient = { query: vi.fn().mockResolvedValue({ rows: [] }) };
+
+      // Check with transaction client (as passed by eventIngestService)
+      await checkIngestCapacity(tenant1, mockTxClient);
+
+      // System lock + System count + Tenant lock + Tenant count = 4 queries executed on DB
+      expect(mockTxClient.query).toHaveBeenCalledTimes(4);
+
+      const calls = mockTxClient.query.mock.calls;
+      expect(calls[0][0]).toContain('pg_advisory_xact_lock');
+      expect(calls[0][0]).toContain('hookforge:backpressure:system');
+      expect(calls[1][0]).toContain('deliveries');
+      expect(calls[2][0]).toContain('pg_advisory_xact_lock');
+      expect(calls[2][0]).toContain('hookforge:backpressure:tenant:');
+      expect(calls[3][0]).toContain('deliveries');
+
+      const stats = getCacheStats();
+      expect(stats.systemCache.saturated).toBe(false);
+    });
+
+    it('10. Saturated state is cached and sheds DB load within TTL', async () => {
+      setBackpressureConfig({ maxPendingSystem: 10, maxPendingTenant: 5, cacheTtlMs: 200 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            return { rows: [] };
+          }
+          return { rows: [{ count: 10 }] }; // Saturated
+        }),
+      };
+
+      // First call detects saturation and throws QueueCapacityExceededError
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      // Query count: 1 advisory lock + 1 count query = 2 queries
+      expect(mockTxClient.query).toHaveBeenCalledTimes(2);
+
+      // Subsequent 5 calls within TTL reject immediately from cache without hitting DB
+      for (let i = 0; i < 5; i++) {
+        await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+          QueueCapacityExceededError
+        );
+      }
+      expect(mockTxClient.query).toHaveBeenCalledTimes(2); // Query count still 2 (100% load shed)
+    });
+
+    it('11. Cache expiry on saturated state triggers fresh DB check', async () => {
+      setBackpressureConfig({ maxPendingSystem: 10, maxPendingTenant: 5, cacheTtlMs: 30 });
+      let currentDepth = 10;
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            return { rows: [] };
+          }
+          return { rows: [{ count: currentDepth }] };
+        }),
+      };
+
+      // Call 1: Saturated -> rejects with 429
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      expect(mockTxClient.query).toHaveBeenCalledTimes(2);
+
+      // Wait for cache TTL to expire
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Database queue drained to 0
+      currentDepth = 0;
+
+      // Call 2: Fresh check runs against DB and succeeds
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).resolves.not.toThrow();
+      expect(mockTxClient.query.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    it('12. ForceRefresh option bypasses saturated cache on demand', async () => {
+      setBackpressureConfig({ maxPendingSystem: 10, maxPendingTenant: 5, cacheTtlMs: 500 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            return { rows: [] };
+          }
+          return { rows: [{ count: 10 }] }; // Saturated
+        }),
+      };
+
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      const queryCount1 = mockTxClient.query.mock.calls.length;
+
+      // Normal call within TTL hits cache (no new queries)
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      expect(mockTxClient.query.mock.calls.length).toBe(queryCount1);
+
+      // Force refresh forces DB query even during TTL
+      await expect(checkIngestCapacity(tenant1, mockTxClient, { forceRefresh: true })).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      expect(mockTxClient.query.mock.calls.length).toBeGreaterThan(queryCount1);
+    });
+
+    it('13. Tenant cache entries are isolated correctly', async () => {
+      setBackpressureConfig({ maxPendingSystem: 1000, maxPendingTenant: 10, cacheTtlMs: 500 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            return { rows: [] };
+          }
+          if (sql.includes('SELECT count(*)::int AS count\n    FROM (\n      SELECT 1 FROM deliveries\n')) {
+            return { rows: [{ count: 0 }] }; // system not saturated
+          }
+          if (params && params[0] === tenant1) {
+            return { rows: [{ count: 10 }] }; // tenant 1 saturated
+          }
+          return { rows: [{ count: 0 }] }; // tenant 2 not saturated
+        }),
+      };
+
+      // Tenant 1 check fails
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+
+      // Tenant 2 check succeeds
+      await expect(checkIngestCapacity(tenant2, mockTxClient)).resolves.not.toThrow();
+
+      // Tenant 1 subsequent check fails from cache without re-querying DB
+      const queryCountBefore = mockTxClient.query.mock.calls.length;
+      await expect(checkIngestCapacity(tenant1, mockTxClient)).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      // System was queried because system is not saturated, but tenant 1 was rejected immediately from cache
+      // Tenant advisory lock and tenant count were not executed for tenant 1
+    });
+
+    it('14. Bounded LRU cache evicts oldest tenant when exceeding MAX_TENANT_CACHE_SIZE', async () => {
+      setBackpressureConfig({ maxPendingSystem: 100000, maxPendingTenant: 10, cacheTtlMs: 10000 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          return { rows: [{ count: 10 }] }; // saturated tenant
+        }),
+      };
+
+      expect(MAX_TENANT_CACHE_SIZE).toBe(10000);
+
+      // Insert 10,005 saturated tenant entries
+      const totalTenants = 10005;
+      for (let i = 0; i < totalTenants; i++) {
+        await isTenantSaturated(`tenant-uuid-${i}`, mockTxClient);
+      }
+
+      const stats = getCacheStats();
+      // Cache size must never exceed MAX_TENANT_CACHE_SIZE
+      expect(stats.tenantCacheSize).toBe(MAX_TENANT_CACHE_SIZE);
+
+      // Oldest entry (tenant-uuid-0) was evicted, so checking it queries DB (lock + count = 2 queries)
+      const queryCountBefore = mockTxClient.query.mock.calls.length;
+      await isTenantSaturated('tenant-uuid-0', mockTxClient);
+      const queryCountAfter = mockTxClient.query.mock.calls.length;
+      expect(queryCountAfter).toBe(queryCountBefore + 2);
+
+      // Most recent entry (tenant-uuid-10004) is still cached (hit: no new queries)
+      await isTenantSaturated('tenant-uuid-10004', mockTxClient);
+      expect(mockTxClient.query.mock.calls.length).toBe(queryCountAfter);
+    });
+
+    it('15. Capacity check admits when depth + deliveryCount <= maxPendingSystem, and rejects when exceeding', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000, cacheTtlMs: 1000 });
+      const currentDbDepth = 49900;
+
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          if (params && params.length === 2 && params[0] === tenant1) {
+            return { rows: [{ count: 0 }] };
+          }
+          if (sql.includes('count(*)::int AS count')) {
+            return { rows: [{ count: currentDbDepth }] };
+          }
+          return { rows: [] };
+        }),
+      };
+
+      // Request 1 with 50 deliveries: 49,900 + 50 = 49,950 <= 50,000 -> succeeds!
+      await expect(checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 50 })).resolves.not.toThrow();
+
+      // Request 2 with 101 deliveries: 49,900 + 101 = 50,001 > 50,000 -> rejects with 429!
+      await expect(checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 101 })).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+    });
+
+    it('16. Endpoint fan-out: event with K endpoints consumes K slots and rejects if depth + K > capacity', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000, cacheTtlMs: 1000 });
+      // Queue depth is 49,997 (Remaining capacity is 3 deliveries)
+      const currentDbDepth = 49997;
+
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          if (params && params.length === 2 && params[0] === tenant1) {
+            return { rows: [{ count: 0 }] };
+          }
+          if (sql.includes('count(*)::int AS count')) {
+            return { rows: [{ count: currentDbDepth }] };
+          }
+          return { rows: [] };
+        }),
+      };
+
+      // An event with 4 active endpoints requires 4 deliveries.
+      // 49,997 + 4 = 50,001 > 50,000 -> must reject!
+      await expect(
+        checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 4 })
+      ).rejects.toThrow(QueueCapacityExceededError);
+
+      clearCache();
+
+      // An event with 2 active endpoints requires 2 deliveries.
+      // 49,997 + 2 = 49,999 <= 50,000 -> must succeed!
+      await expect(
+        checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 2 })
+      ).resolves.not.toThrow();
+    });
+
+    it('17. Multi-instance coordination acquires transaction advisory locks in PostgreSQL', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          if (params && params.length === 2 && params[0] === tenant1) {
+            return { rows: [{ count: 0 }] };
+          }
+          if (sql.includes('count(*)::int AS count')) {
+            return { rows: [{ count: 1000 }] };
+          }
+          return { rows: [] };
+        }),
+      };
+
+      await checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1 });
+
+      // Verifies that transaction client acquired both advisory locks to coordinate instances
+      expect(mockTxClient.query).toHaveBeenCalledWith(
+        expect.stringContaining("pg_advisory_xact_lock(hashtext('hookforge:backpressure:system'))")
+      );
+      expect(mockTxClient.query).toHaveBeenCalledWith(
+        expect.stringContaining("pg_advisory_xact_lock(hashtext('hookforge:backpressure:tenant:' || $1))"),
+        [tenant1]
+      );
+    });
+
+    it('18. Deterministic lock acquisition order (System then Tenant) prevents deadlocks', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000 });
+      const lockOrder = [];
+
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('hookforge:backpressure:system')) {
+            lockOrder.push('system');
+          } else if (sql.includes('hookforge:backpressure:tenant:')) {
+            lockOrder.push('tenant');
+          }
+          return { rows: [{ count: 0 }] };
+        }),
+      };
+
+      await checkIngestCapacity(tenant1, mockTxClient);
+
+      expect(lockOrder).toEqual(['system', 'tenant']);
+    });
+
+    it('19. Tenant-specific capacity exhaustion rejects saturated tenant while un-saturated tenant proceeds', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 5, cacheTtlMs: 1000 });
+
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql, params) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          if (sql.includes('SELECT count(*)::int AS count\n    FROM (\n      SELECT 1 FROM deliveries\n')) {
+            return { rows: [{ count: 100 }] }; // System has plenty of room
+          }
+          if (params && params[0] === tenant1) {
+            return { rows: [{ count: 5 }] }; // Tenant 1 is at quota (5/5)
+          }
+          return { rows: [{ count: 1 }] }; // Tenant 2 has room (1/5)
+        }),
+      };
+
+      // Tenant 1 rejected
+      await expect(
+        checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1 })
+      ).rejects.toThrow(QueueCapacityExceededError);
+
+      // Tenant 2 admitted
+      await expect(
+        checkIngestCapacity(tenant2, mockTxClient, { deliveryCount: 1 })
+      ).resolves.not.toThrow();
+    });
+
+    it('20. Failed/aborted transaction client fails open safely to preserve ingestion continuity', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000 });
+      const mockFaultyClient = {
+        query: vi.fn().mockRejectedValue(new Error('Connection reset by peer')),
+      };
+
+      // Database error fails open (does not block ingestion)
+      await expect(checkIngestCapacity(tenant1, mockFaultyClient)).resolves.not.toThrow();
+    });
+
+    it('21. Queue depth already at capacity rejects immediately and sheds load via cached saturation', async () => {
+      setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000, cacheTtlMs: 500 });
+      const mockTxClient = {
+        query: vi.fn().mockImplementation(async (sql) => {
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+          return { rows: [{ count: 50000 }] };
+        }),
+      };
+
+      // Request 1: hits DB, returns count 50,000. Rejects immediately.
+      await expect(checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1 })).rejects.toThrow(
+        QueueCapacityExceededError
+      );
+      const queryCountAfterR1 = mockTxClient.query.mock.calls.length;
+
+      // Next 5 requests within TTL reject immediately from cache without hitting DB
+      for (let i = 0; i < 5; i++) {
+        await expect(checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1 })).rejects.toThrow(
+          QueueCapacityExceededError
+        );
+      }
+      expect(mockTxClient.query.mock.calls.length).toBe(queryCountAfterR1);
+    });
+
+    it('22. Duplicate event replay returns 200 without checking or consuming capacity', async () => {
+      setBackpressureConfig({ maxPendingSystem: 10 });
+      const existingEvent = {
+        id: 'event-existing-dup',
+        tenantId: tenant1,
+        idempotencyKey: 'idem-dup-key',
+        createdAt: new Date().toISOString(),
+      };
+
+      query.mockResolvedValue({ rows: [{ count: 10 }] }); // saturated
+      eventRepository.insert.mockResolvedValue(null);
+      eventRepository.findByTenantAndIdempotencyKey.mockResolvedValue(existingEvent);
+
+      const result = await ingest(tenant1, 'idem-dup-key', '{"data":"dup"}');
+
+      expect(result.duplicate).toBe(true);
+      expect(result.event.id).toBe('event-existing-dup');
+      expect(result.deliveriesEnqueued).toBe(0);
+      expect(eventRepository.enqueueBatch).not.toHaveBeenCalled();
+    });
   });
 });

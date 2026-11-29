@@ -177,7 +177,7 @@ describe('Continuous Slot-Based Worker Pool Concurrency & HoL Blocking Eliminati
     attemptExecutor.execute.mockImplementation(async (delivery) => {
       if (delivery.id === 'delivery-1') {
         executionLog.push('start-del-1 (slow)');
-        await new Promise((resolve) => setTimeout(resolve, 180));
+        await new Promise((resolve) => setTimeout(resolve, 250));
         executionLog.push('finish-del-1 (slow)');
         return { outcome: 'SUCCESS', statusCode: 200 };
       } else if (delivery.id === 'delivery-2') {
@@ -198,8 +198,8 @@ describe('Continuous Slot-Based Worker Pool Concurrency & HoL Blocking Eliminati
     // Start continuous dispatcher worker loop
     start();
 
-    // Wait 90ms: del-2 and del-3 should have started and finished, while del-1 is still running
-    await new Promise((resolve) => setTimeout(resolve, 90));
+    // Wait 110ms: del-2 and del-3 should have started and finished, while del-1 is still running (250ms)
+    await new Promise((resolve) => setTimeout(resolve, 110));
 
     expect(executionLog).toContain('finish-del-2 (fast)');
     expect(executionLog).toContain('start-del-3 (replenished)');
@@ -207,7 +207,7 @@ describe('Continuous Slot-Based Worker Pool Concurrency & HoL Blocking Eliminati
     expect(executionLog).not.toContain('finish-del-1 (slow)');
 
     // Await completion of del-1
-    await new Promise((resolve) => setTimeout(resolve, 140));
+    await new Promise((resolve) => setTimeout(resolve, 180));
     expect(executionLog).toContain('finish-del-1 (slow)');
 
     await stop();

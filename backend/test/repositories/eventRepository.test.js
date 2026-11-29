@@ -217,6 +217,80 @@ describe('JdbcEventRepository', () => {
         eventRepository.enqueueBatch(mockTenantId, mockEventId, mockClient)
       ).rejects.toThrow('CTE execution error');
     });
+
+    it('should enqueue batch for targetEndpointIds when specified', async () => {
+      const mockDeliveryRows = [
+        {
+          id: 'delivery-1',
+          event_id: mockEventId,
+          endpoint_id: mockEndpointId1,
+          seq: 1,
+          state: 'PENDING',
+          attempt_count: 0,
+          next_attempt_at: new Date(),
+          lease_until: null,
+          last_error: null,
+          created_at: new Date(),
+          updated_at: new Date(),
+        },
+      ];
+      const mockClient = {
+        query: vi.fn().mockResolvedValue({ rows: mockDeliveryRows }),
+      };
+
+      const deliveries = await eventRepository.enqueueBatch(
+        mockTenantId,
+        mockEventId,
+        mockClient,
+        [mockEndpointId1]
+      );
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('WHERE tenant_id = $1 AND id = ANY($3::uuid[])'),
+        [mockTenantId, mockEventId, [mockEndpointId1]]
+      );
+      expect(deliveries).toHaveLength(1);
+    });
+
+    it('should return empty array immediately when targetEndpointIds is an empty array', async () => {
+      const mockClient = { query: vi.fn() };
+      const deliveries = await eventRepository.enqueueBatch(
+        mockTenantId,
+        mockEventId,
+        mockClient,
+        []
+      );
+      expect(deliveries).toEqual([]);
+      expect(mockClient.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findActiveEndpointIdsForUpdate', () => {
+    it('should select active endpoint ids with FOR UPDATE lock', async () => {
+      const mockClient = {
+        query: vi.fn().mockResolvedValue({
+          rows: [{ id: mockEndpointId1 }, { id: mockEndpointId2 }],
+        }),
+      };
+
+      const ids = await eventRepository.findActiveEndpointIdsForUpdate(mockTenantId, mockClient);
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY id\n    FOR UPDATE'),
+        [mockTenantId]
+      );
+      expect(ids).toEqual([mockEndpointId1, mockEndpointId2]);
+    });
+
+    it('should propagate query errors during endpoint lock', async () => {
+      const mockClient = {
+        query: vi.fn().mockRejectedValue(new Error('Lock acquisition failed')),
+      };
+
+      await expect(
+        eventRepository.findActiveEndpointIdsForUpdate(mockTenantId, mockClient)
+      ).rejects.toThrow('Lock acquisition failed');
+    });
   });
 
   describe('enqueue (individual)', () => {

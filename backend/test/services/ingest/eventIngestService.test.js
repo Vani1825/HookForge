@@ -13,6 +13,7 @@ vi.mock('../../../src/repositories/jdbc/eventRepository.js', () => ({
     findByTenantAndIdempotencyKey: vi.fn(),
     enqueue: vi.fn(),
     enqueueBatch: vi.fn(),
+    findActiveEndpointIdsForUpdate: vi.fn(),
   },
 }));
 
@@ -25,6 +26,8 @@ describe('EventIngestService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    const eventRepo = (await import('../../../src/repositories/jdbc/eventRepository.js')).default;
+    eventRepo.findActiveEndpointIdsForUpdate.mockResolvedValue(['abc12345-e89b-12d3-a456-426614174001']);
     eventIngestService = (await import('../../../src/services/ingest/eventIngestService.js')).default;
   });
 
@@ -68,11 +71,12 @@ describe('EventIngestService', () => {
         mockClient
       );
 
-      // Verify batch fan-out called with transaction client
+      // Verify batch fan-out called with transaction client and pre-locked endpoint IDs
       expect(eventRepository.enqueueBatch).toHaveBeenCalledWith(
         mockTenantId,
         mockEventId,
-        mockClient
+        mockClient,
+        ['abc12345-e89b-12d3-a456-426614174001']
       );
     });
 
@@ -118,6 +122,7 @@ describe('EventIngestService', () => {
         idempotencyKey: 'key-no-endpoints',
         createdAt: new Date().toISOString(),
       });
+      eventRepository.findActiveEndpointIdsForUpdate.mockResolvedValue([]);
       eventRepository.enqueueBatch.mockResolvedValue([]);
 
       const result = await eventIngestService.ingest(
@@ -131,7 +136,8 @@ describe('EventIngestService', () => {
       expect(eventRepository.enqueueBatch).toHaveBeenCalledWith(
         mockTenantId,
         mockEventId,
-        mockClient
+        mockClient,
+        []
       );
     });
 
@@ -145,6 +151,10 @@ describe('EventIngestService', () => {
         idempotencyKey: 'key-multi',
         createdAt: new Date().toISOString(),
       });
+      eventRepository.findActiveEndpointIdsForUpdate.mockResolvedValue([
+        mockEndpointId1,
+        mockEndpointId2,
+      ]);
       eventRepository.enqueueBatch.mockResolvedValue([
         { id: 'delivery-1', endpointId: mockEndpointId1, seq: 1 },
         { id: 'delivery-2', endpointId: mockEndpointId2, seq: 5 },
@@ -161,8 +171,54 @@ describe('EventIngestService', () => {
       expect(eventRepository.enqueueBatch).toHaveBeenCalledWith(
         mockTenantId,
         mockEventId,
-        mockClient
+        mockClient,
+        [mockEndpointId1, mockEndpointId2]
       );
+    });
+
+    it('should fail closed and roll back transaction when endpoint query throws an error, never defaulting to 1', async () => {
+      const eventRepository = (await import('../../../src/repositories/jdbc/eventRepository.js')).default;
+
+      eventRepository.insert.mockResolvedValue({
+        id: mockEventId,
+        tenantId: mockTenantId,
+        payloadJson: '{"test": "err"}',
+        idempotencyKey: 'key-err',
+        createdAt: new Date().toISOString(),
+      });
+      // Database query for endpoints fails
+      eventRepository.findActiveEndpointIdsForUpdate.mockRejectedValue(
+        new Error('Database connection reset during endpoint lock')
+      );
+
+      // Ingestion MUST throw and roll back (never silently default to 1)
+      await expect(
+        eventIngestService.ingest(mockTenantId, 'key-err', '{"test": "err"}')
+      ).rejects.toThrow('Database connection reset during endpoint lock');
+
+      // enqueueBatch must NEVER be called
+      expect(eventRepository.enqueueBatch).not.toHaveBeenCalled();
+    });
+
+    it('should prevent under-reservation when multiple endpoints exist and endpoint query fails', async () => {
+      const eventRepository = (await import('../../../src/repositories/jdbc/eventRepository.js')).default;
+
+      eventRepository.insert.mockResolvedValue({
+        id: mockEventId,
+        tenantId: mockTenantId,
+        payloadJson: '{"test": "multi-err"}',
+        idempotencyKey: 'key-multi-err',
+        createdAt: new Date().toISOString(),
+      });
+      eventRepository.findActiveEndpointIdsForUpdate.mockRejectedValue(
+        new Error('Relation endpoints does not exist')
+      );
+
+      await expect(
+        eventIngestService.ingest(mockTenantId, 'key-multi-err', '{"test": "multi-err"}')
+      ).rejects.toThrow('Relation endpoints does not exist');
+
+      expect(eventRepository.enqueueBatch).not.toHaveBeenCalled();
     });
 
     it('should handle concurrent duplicate insertion when insert returns null (ON CONFLICT)', async () => {
@@ -189,6 +245,23 @@ describe('EventIngestService', () => {
       expect(result.event.id).toBe(mockEventId);
       // Ensure no deliveries were queued
       expect(eventRepository.enqueueBatch).not.toHaveBeenCalled();
+    });
+
+    it('should fail closed if findActiveEndpointIdsForUpdate is unavailable', async () => {
+      const eventRepository = (await import('../../../src/repositories/jdbc/eventRepository.js')).default;
+      eventRepository.insert.mockResolvedValue({
+        id: mockEventId,
+        tenantId: mockTenantId,
+      });
+      const original = eventRepository.findActiveEndpointIdsForUpdate;
+      try {
+        eventRepository.findActiveEndpointIdsForUpdate = undefined;
+        await expect(
+          eventIngestService.ingest(mockTenantId, 'key-123', '{"test": "data"}')
+        ).rejects.toThrow('eventRepository.findActiveEndpointIdsForUpdate is not available');
+      } finally {
+        eventRepository.findActiveEndpointIdsForUpdate = original;
+      }
     });
 
     it('should propagate error to abort transaction if batch fan-out fails (atomic rollback)', async () => {

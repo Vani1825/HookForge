@@ -53,13 +53,26 @@ export async function ingest(tenantId, idempotencyKey, payloadJson) {
       };
     }
 
-    // 2. Admission control (Backpressure): Enforce queue depth high-water mark for NEW events
+    // 2. Select and lock active endpoints for this tenant to establish exact fan-out set.
+    // Fail-closed: Never default to fallback endpoints. Any error propagates and rolls back the transaction.
+    if (typeof eventRepository.findActiveEndpointIdsForUpdate !== 'function') {
+      throw new Error('eventRepository.findActiveEndpointIdsForUpdate is not available');
+    }
+    const activeEndpointIds = await eventRepository.findActiveEndpointIdsForUpdate(tenantId, client);
+    const deliveryCount = Array.isArray(activeEndpointIds) ? activeEndpointIds.length : 0;
+
+    // 3. Admission control (Backpressure): Enforce queue depth high-water mark for NEW events
     if (backpressureService.isEnabled()) {
-      await backpressureService.checkIngestCapacity(tenantId, client);
+      await backpressureService.checkIngestCapacity(tenantId, client, { deliveryCount });
     }
 
-    // 3. Batch fan-out: allocate sequences and enqueue deliveries in a single set-based SQL operation
-    const deliveries = await eventRepository.enqueueBatch(tenantId, event.id, client);
+    // 4. Batch fan-out: allocate sequences and enqueue deliveries for EXACTLY the locked endpoints
+    const deliveries = (await eventRepository.enqueueBatch(
+      tenantId,
+      event.id,
+      client,
+      activeEndpointIds
+    )) || [];
     const deliveriesEnqueued = deliveries.length;
 
     logger.info('Event ingested', {

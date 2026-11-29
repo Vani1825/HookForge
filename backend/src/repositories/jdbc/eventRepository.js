@@ -288,16 +288,92 @@ export async function enqueue(eventId, endpointId, seq, client = null) {
 }
 
 /**
+ * Select and lock all active endpoints for a tenant to establish the exact fan-out set.
+ * Locks rows FOR UPDATE to prevent concurrent modification or activation changes.
+ *
+ * @param {string} tenantId - Tenant UUID
+ * @param {Object} [client=null] - Transaction database client
+ * @returns {Promise<Array<string>>} Array of locked active endpoint UUIDs
+ */
+export async function findActiveEndpointIdsForUpdate(tenantId, client = null) {
+  const sql = `
+    SELECT id
+    FROM endpoints
+    WHERE tenant_id = $1 AND active = true
+    ORDER BY id
+    FOR UPDATE
+  `;
+
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
+  try {
+    const result = await queryFn(sql, [tenantId]);
+    return (result?.rows || []).map((r) => r.id);
+  } catch (error) {
+    logger.error('Failed to query and lock active endpoints for tenant', {
+      error: error.message,
+      tenantId,
+    });
+    throw error;
+  }
+}
+
+/**
  * Atomically allocate sequence numbers and enqueue deliveries for all active endpoints of a tenant.
  * Uses a single set-based Common Table Expression (CTE) query to eliminate per-endpoint roundtrips.
+ * If targetEndpointIds is provided, updates and enqueues deliveries for EXACTLY those locked endpoints.
  *
  * @param {string} tenantId - Tenant UUID
  * @param {string} eventId - Event UUID
  * @param {Object} [client=null] - Transaction database client
+ * @param {Array<string>} [targetEndpointIds=null] - Optional pre-locked endpoint IDs
  * @returns {Promise<Array<Object>>} Enqueued delivery domain models
  */
-export async function enqueueBatch(tenantId, eventId, client = null) {
-  const sql = `
+export async function enqueueBatch(tenantId, eventId, client = null, targetEndpointIds = null) {
+  if (Array.isArray(targetEndpointIds) && targetEndpointIds.length === 0) {
+    return [];
+  }
+
+  let sql;
+  let params;
+
+  if (Array.isArray(targetEndpointIds) && targetEndpointIds.length > 0) {
+    sql = `
+      WITH locked_endpoints AS (
+        SELECT id
+        FROM endpoints
+        WHERE tenant_id = $1 AND id = ANY($3::uuid[])
+        ORDER BY id
+        FOR UPDATE
+      ),
+      updated_endpoints AS (
+        UPDATE endpoints e
+        SET next_seq = e.next_seq + 1
+        FROM locked_endpoints l
+        WHERE e.id = l.id
+        RETURNING e.id AS endpoint_id, e.next_seq - 1 AS seq
+      )
+      INSERT INTO deliveries (
+        event_id,
+        endpoint_id,
+        seq,
+        state,
+        attempt_count,
+        next_attempt_at
+      )
+      SELECT
+        $2,
+        u.endpoint_id,
+        u.seq,
+        'PENDING',
+        0,
+        now()
+      FROM updated_endpoints u
+      RETURNING *
+    `;
+    params = [tenantId, eventId, targetEndpointIds];
+  } else {
+    sql = `
     WITH locked_endpoints AS (
       SELECT id
       FROM endpoints
@@ -330,12 +406,14 @@ export async function enqueueBatch(tenantId, eventId, client = null) {
     FROM updated_endpoints u
     RETURNING *
   `;
+    params = [tenantId, eventId];
+  }
 
   const queryFn = client ? (text, params) => client.query(text, params) : query;
 
   try {
-    const result = await queryFn(sql, [tenantId, eventId]);
-    return result.rows.map(mapRowToDelivery);
+    const result = await queryFn(sql, params);
+    return (result?.rows || []).map(mapRowToDelivery);
   } catch (error) {
     logger.error('Failed to batch enqueue deliveries', {
       error: error.message,
@@ -464,6 +542,7 @@ export default {
   findById,
   findAllByTenant,
   findWithFilters,
+  findActiveEndpointIdsForUpdate,
   // DeliveryEnqueuer
   enqueue,
   enqueueBatch,
