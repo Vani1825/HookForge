@@ -1,6 +1,6 @@
 {
   "title": "HookForge Concurrency Scaling Benchmark Report",
-  "timestamp": "2026-11-28T13:22:23.045Z",
+  "timestamp": "2026-11-29T12:22:52.019Z",
   "target": {
     "baseUrl": "http://127.0.0.1:8081",
     "path": "/endpoints"
@@ -9,91 +9,91 @@
     {
       "concurrency": 1,
       "requests": 20,
-      "successfulRequests": 20,
-      "failedRequests": 0,
-      "successRatePct": 100,
-      "throughputRps": 70.31,
-      "avgLatencyMs": 14.13,
-      "p50Ms": 13.68,
-      "p90Ms": 17.04,
-      "p95Ms": 17.08,
-      "p99Ms": 17.18,
-      "minMs": 11.2,
-      "maxMs": 17.2,
+      "successfulRequests": 0,
+      "failedRequests": 20,
+      "successRatePct": 0,
+      "throughputRps": 161.72,
+      "avgLatencyMs": 6.07,
+      "p50Ms": 5.73,
+      "p90Ms": 7.96,
+      "p95Ms": 8.94,
+      "p99Ms": 9.58,
+      "minMs": 3.99,
+      "maxMs": 9.73,
       "statusDistribution": {
-        "200": 20
+        "429": 20
       }
     },
     {
       "concurrency": 5,
       "requests": 30,
-      "successfulRequests": 30,
-      "failedRequests": 0,
-      "successRatePct": 100,
-      "throughputRps": 119.28,
-      "avgLatencyMs": 41.05,
-      "p50Ms": 34.94,
-      "p90Ms": 62.4,
-      "p95Ms": 68.25,
-      "p99Ms": 69.24,
-      "minMs": 18.13,
-      "maxMs": 69.56,
+      "successfulRequests": 0,
+      "failedRequests": 30,
+      "successRatePct": 0,
+      "throughputRps": 472.46,
+      "avgLatencyMs": 8.31,
+      "p50Ms": 8.03,
+      "p90Ms": 9.83,
+      "p95Ms": 9.93,
+      "p99Ms": 15.68,
+      "minMs": 5.11,
+      "maxMs": 18.01,
       "statusDistribution": {
-        "200": 30
+        "429": 30
       }
     },
     {
       "concurrency": 10,
       "requests": 40,
-      "successfulRequests": 40,
-      "failedRequests": 0,
-      "successRatePct": 100,
-      "throughputRps": 162.65,
-      "avgLatencyMs": 58.8,
-      "p50Ms": 56.55,
-      "p90Ms": 76.11,
-      "p95Ms": 81.56,
-      "p99Ms": 93.15,
-      "minMs": 32.47,
-      "maxMs": 93.61,
+      "successfulRequests": 0,
+      "failedRequests": 40,
+      "successRatePct": 0,
+      "throughputRps": 229.29,
+      "avgLatencyMs": 41.66,
+      "p50Ms": 33.47,
+      "p90Ms": 75.31,
+      "p95Ms": 76.69,
+      "p99Ms": 79.2,
+      "minMs": 14.72,
+      "maxMs": 80.59,
       "statusDistribution": {
-        "200": 40
+        "429": 40
       }
     },
     {
       "concurrency": 25,
       "requests": 50,
-      "successfulRequests": 50,
-      "failedRequests": 0,
-      "successRatePct": 100,
-      "throughputRps": 271.11,
-      "avgLatencyMs": 88.07,
-      "p50Ms": 87.78,
-      "p90Ms": 116.23,
-      "p95Ms": 117.79,
-      "p99Ms": 119.22,
-      "minMs": 57.58,
-      "maxMs": 119.26,
+      "successfulRequests": 0,
+      "failedRequests": 50,
+      "successRatePct": 0,
+      "throughputRps": 275.73,
+      "avgLatencyMs": 81.22,
+      "p50Ms": 82.19,
+      "p90Ms": 104.27,
+      "p95Ms": 109.26,
+      "p99Ms": 112.35,
+      "minMs": 44,
+      "maxMs": 112.9,
       "statusDistribution": {
-        "200": 50
+        "429": 50
       }
     },
     {
       "concurrency": 50,
       "requests": 50,
-      "successfulRequests": 50,
-      "failedRequests": 0,
-      "successRatePct": 100,
-      "throughputRps": 289.45,
-      "avgLatencyMs": 140.93,
-      "p50Ms": 141.72,
-      "p90Ms": 146.12,
-      "p95Ms": 148.03,
-      "p99Ms": 150.06,
-      "minMs": 134.61,
-      "maxMs": 150.29,
+      "successfulRequests": 0,
+      "failedRequests": 50,
+      "successRatePct": 0,
+      "throughputRps": 257.94,
+      "avgLatencyMs": 147.87,
+      "p50Ms": 148.6,
+      "p90Ms": 151.11,
+      "p95Ms": 151.63,
+      "p99Ms": 152.34,
+      "minMs": 142.23,
+      "maxMs": 152.59,
       "statusDistribution": {
-        "200": 50
+        "429": 50
       }
     }
   ]

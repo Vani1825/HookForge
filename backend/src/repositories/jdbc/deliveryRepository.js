@@ -131,6 +131,110 @@ export async function claim(endpointId, leaseDurationMs) {
 }
 
 /**
+ * Claim multiple eligible deliveries atomically in a single CTE query.
+ * Enforces per-endpoint strict FIFO ordering (only lowest open sequence is claimed),
+ * locks selected rows with FOR UPDATE SKIP LOCKED to prevent duplicate processing,
+ * and sets state to IN_FLIGHT with lease_until.
+ *
+ * @param {number|Array<string>} target - Either limit count (number) or array of candidate endpoint UUIDs
+ * @param {number} leaseDurationMs - Lease duration in milliseconds
+ * @param {Object} [options={}] - Optional parameters (e.g. client, limit)
+ * @returns {Promise<Array<Object>>} List of claimed Delivery domain models
+ */
+export async function claimBatch(target, leaseDurationMs, options = {}) {
+  const leaseSeconds = leaseDurationMs / 1000;
+  const isEndpointArray = Array.isArray(target);
+  const endpointIds = isEndpointArray ? target : null;
+  const limit = isEndpointArray
+    ? (options.limit ?? target.length)
+    : Number.isInteger(target) ? target : 50;
+
+  if (isEndpointArray && endpointIds.length === 0) {
+    return [];
+  }
+
+  const queryFn = options.client ? (text, params) => options.client.query(text, params) : query;
+
+  let sql;
+  let params;
+
+  if (isEndpointArray) {
+    sql = `
+      WITH due_candidates AS (
+        SELECT d.id
+        FROM deliveries d
+        WHERE d.endpoint_id = ANY($1::uuid[])
+          AND d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
+          AND d.seq = (
+            SELECT MIN(d2.seq)
+            FROM deliveries d2
+            WHERE d2.endpoint_id = d.endpoint_id
+              AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
+          )
+        ORDER BY d.next_attempt_at ASC, d.seq ASC
+        LIMIT $3
+      ),
+      locked_deliveries AS (
+        SELECT d.id
+        FROM deliveries d
+        JOIN due_candidates c ON d.id = c.id
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE deliveries d
+      SET state = 'IN_FLIGHT',
+          lease_until = now() + (make_interval(secs => $2)),
+          updated_at = now()
+      FROM locked_deliveries l
+      WHERE d.id = l.id
+      RETURNING d.*
+    `;
+    params = [endpointIds, leaseSeconds, limit];
+  } else {
+    sql = `
+      WITH due_candidates AS (
+        SELECT d.id
+        FROM deliveries d
+        JOIN endpoints e ON d.endpoint_id = e.id
+        WHERE e.active = true
+          AND d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
+          AND d.seq = (
+            SELECT MIN(d2.seq)
+            FROM deliveries d2
+            WHERE d2.endpoint_id = d.endpoint_id
+              AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
+          )
+        ORDER BY d.next_attempt_at ASC, d.seq ASC
+        LIMIT $1
+      ),
+      locked_deliveries AS (
+        SELECT d.id
+        FROM deliveries d
+        JOIN due_candidates c ON d.id = c.id
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE deliveries d
+      SET state = 'IN_FLIGHT',
+          lease_until = now() + (make_interval(secs => $2)),
+          updated_at = now()
+      FROM locked_deliveries l
+      WHERE d.id = l.id
+      RETURNING d.*
+    `;
+    params = [limit, leaseSeconds];
+  }
+
+  try {
+    const result = await queryFn(sql, params);
+    return result.rows.map(mapRowToDelivery);
+  } catch (error) {
+    logger.error('Failed to claim delivery batch', { error: error.message });
+    throw error;
+  }
+}
+
+/**
  * Release a lease (transition back to PENDING or RETRYING).
  * Supports atomic attempt increment and stale-worker protection with attempt-level fencing.
  *
@@ -1322,6 +1426,7 @@ export default {
   cancelDelivery,
   promoteDueScheduled,
   claim,
+  claimBatch,
   claimForImmediateExecution,
   findDueEndpoints,
   enqueueBatch,

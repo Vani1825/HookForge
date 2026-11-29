@@ -1,7 +1,7 @@
 {
   "scenario": "analytics_overview",
   "description": "Analytics overview endpoint (Redis cache-enabled, 60s TTL)",
-  "timestamp": "2026-11-28T13:22:12.887Z",
+  "timestamp": "2026-11-29T12:22:43.160Z",
   "target": {
     "url": "http://127.0.0.1:8081/metrics/overview",
     "path": "/metrics/overview",
@@ -17,104 +17,114 @@
   },
   "stats": {
     "totalRequests": 50,
-    "successfulRequests": 50,
-    "failedRequests": 0,
-    "throttledRequests": 0,
-    "successRatePct": 100,
-    "totalDurationMs": 712.99,
-    "throughputRps": 70.13,
+    "successfulRequests": 0,
+    "failedRequests": 50,
+    "throttledRequests": 50,
+    "successRatePct": 0,
+    "totalDurationMs": 191.67,
+    "throughputRps": 260.86,
     "latencies": {
-      "minMs": 33.73,
-      "maxMs": 197.44,
-      "avgMs": 69.33,
-      "p50Ms": 62.04,
-      "p90Ms": 79.83,
-      "p95Ms": 144.24,
-      "p99Ms": 183.6
+      "minMs": 11.34,
+      "maxMs": 28.03,
+      "avgMs": 18.29,
+      "p50Ms": 17.7,
+      "p90Ms": 24.41,
+      "p95Ms": 26.73,
+      "p99Ms": 27.96
     },
     "statusDistribution": {
-      "200": 50
+      "429": 50
     },
     "errorDistribution": {}
   },
   "sampleResults": [
     {
-      "latencyMs": 78.469,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 11.5286,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 128.3698,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 12.1114,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 157.2166,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 12.7117,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 169.1919,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 13.8488,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 197.4406,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 14.9922,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 72.0805,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 16.2104,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 68.6741,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 16.5097,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 63.163,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 17.3289,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 56.2848,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 17.6228,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     },
     {
-      "latencyMs": 60.1822,
-      "statusCode": 200,
-      "success": true,
+      "latencyMs": 18.4898,
+      "statusCode": 429,
+      "success": false,
       "headers": {
+        "retry-after": "59",
         "content-type": "application/json; charset=utf-8"
       }
     }

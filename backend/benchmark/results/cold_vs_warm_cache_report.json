@@ -1,7 +1,7 @@
 {
   "scenario": "cold_vs_warm_cache",
   "description": "Cold vs Warm Cache comparison for /endpoints",
-  "timestamp": "2026-11-28T13:22:15.042Z",
+  "timestamp": "2026-11-29T12:22:44.466Z",
   "target": {
     "url": "http://127.0.0.1:8081/endpoints",
     "path": "/endpoints",
@@ -12,46 +12,46 @@
   },
   "stats": {
     "totalRequests": 30,
-    "successfulRequests": 30,
-    "failedRequests": 0,
-    "throttledRequests": 0,
-    "successRatePct": 100,
-    "totalDurationMs": 254.96,
-    "throughputRps": 117.66,
+    "successfulRequests": 0,
+    "failedRequests": 30,
+    "throttledRequests": 30,
+    "successRatePct": 0,
+    "totalDurationMs": 83.47,
+    "throughputRps": 359.43,
     "latencies": {
-      "minMs": 23.02,
-      "maxMs": 86.27,
-      "avgMs": 39.94,
-      "p50Ms": 34.24,
-      "p90Ms": 80.4,
-      "p95Ms": 83.12,
-      "p99Ms": 85.93
+      "minMs": 10.44,
+      "maxMs": 21.63,
+      "avgMs": 13.21,
+      "p50Ms": 12.25,
+      "p90Ms": 16.88,
+      "p95Ms": 19.37,
+      "p99Ms": 21.46
     },
     "statusDistribution": {
-      "200": 30
+      "429": 30
     },
     "errorDistribution": {}
   },
   "coldRequest": {
-    "latencyMs": 122.41,
-    "statusCode": 200,
-    "success": true
+    "latencyMs": 15.88,
+    "statusCode": 429,
+    "success": false
   },
   "warmBenchmark": {
     "requests": 30,
     "concurrency": 5,
-    "avgLatencyMs": 39.94,
-    "p50LatencyMs": 34.24,
-    "p95LatencyMs": 83.12,
-    "throughputRps": 117.66,
+    "avgLatencyMs": 13.21,
+    "p50LatencyMs": 12.25,
+    "p95LatencyMs": 19.37,
+    "throughputRps": 359.43,
     "statusDistribution": {
-      "200": 30
+      "429": 30
     }
   },
   "comparison": {
-    "coldLatencyMs": 122.41,
-    "warmAvgLatencyMs": 39.94,
-    "speedupRatio": 3.06,
-    "latencyReductionPct": 67.37
+    "coldLatencyMs": 15.88,
+    "warmAvgLatencyMs": 13.21,
+    "speedupRatio": 1.2,
+    "latencyReductionPct": 16.81
   }
 }

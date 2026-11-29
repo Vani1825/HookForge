@@ -169,6 +169,31 @@ const config = {
     ), // default 256KB
   },
 
+  // Ingestion Backpressure & Queue Depth Safeguards
+  backpressure: {
+    enabled: process.env.BACKPRESSURE_ENABLED !== 'false',
+    maxPendingSystem: parsePositiveSafeInt(
+      process.env.BACKPRESSURE_MAX_PENDING_SYSTEM,
+      50000,
+      'BACKPRESSURE_MAX_PENDING_SYSTEM'
+    ),
+    maxPendingTenant: parsePositiveSafeInt(
+      process.env.BACKPRESSURE_MAX_PENDING_TENANT,
+      5000,
+      'BACKPRESSURE_MAX_PENDING_TENANT'
+    ),
+    retryAfterSeconds: parsePositiveSafeInt(
+      process.env.BACKPRESSURE_RETRY_AFTER_SECONDS,
+      30,
+      'BACKPRESSURE_RETRY_AFTER_SECONDS'
+    ),
+    cacheTtlMs: parsePositiveSafeInt(
+      process.env.BACKPRESSURE_CACHE_TTL_MS,
+      500,
+      'BACKPRESSURE_CACHE_TTL_MS'
+    ),
+  },
+
   // SSRF protection configuration
   ssrf: {
     allowLocal:

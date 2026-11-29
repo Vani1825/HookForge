@@ -1,11 +1,11 @@
 {
   "title": "HookForge Performance Benchmark Suite - Consolidated Report",
-  "timestamp": "2026-11-28T13:22:16.338Z",
+  "timestamp": "2026-11-29T12:22:45.720Z",
   "scenarios": {
     "health": {
       "scenario": "health",
       "description": "Health check endpoint latency and throughput (DB + Redis connectivity)",
-      "timestamp": "2026-11-28T13:22:09.554Z",
+      "timestamp": "2026-11-29T12:22:40.469Z",
       "target": {
         "url": "http://127.0.0.1:8081/health",
         "path": "/health",
@@ -23,16 +23,16 @@
         "failedRequests": 0,
         "throttledRequests": 0,
         "successRatePct": 100,
-        "totalDurationMs": 373.22,
-        "throughputRps": 66.98,
+        "totalDurationMs": 293.77,
+        "throughputRps": 85.1,
         "latencies": {
-          "minMs": 19.1,
-          "maxMs": 220.25,
-          "avgMs": 72.03,
-          "p50Ms": 41.77,
-          "p90Ms": 197.7,
-          "p95Ms": 205.57,
-          "p99Ms": 216.99
+          "minMs": 20.86,
+          "maxMs": 149.86,
+          "avgMs": 56.73,
+          "p50Ms": 41.54,
+          "p90Ms": 137.02,
+          "p95Ms": 143.98,
+          "p99Ms": 148.77
         },
         "statusDistribution": {
           "200": 25
@@ -41,7 +41,7 @@
       },
       "sampleResults": [
         {
-          "latencyMs": 135.6334,
+          "latencyMs": 98.2484,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -49,7 +49,7 @@
           }
         },
         {
-          "latencyMs": 220.254,
+          "latencyMs": 145.3243,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -57,7 +57,7 @@
           }
         },
         {
-          "latencyMs": 201.235,
+          "latencyMs": 138.6272,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -65,7 +65,7 @@
           }
         },
         {
-          "latencyMs": 206.6478,
+          "latencyMs": 134.6065,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -73,7 +73,7 @@
           }
         },
         {
-          "latencyMs": 192.3942,
+          "latencyMs": 149.858,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -81,7 +81,7 @@
           }
         },
         {
-          "latencyMs": 36.1907,
+          "latencyMs": 21.1131,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -89,7 +89,7 @@
           }
         },
         {
-          "latencyMs": 55.932,
+          "latencyMs": 47.0718,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -97,7 +97,7 @@
           }
         },
         {
-          "latencyMs": 57.6618,
+          "latencyMs": 47.7685,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -105,7 +105,7 @@
           }
         },
         {
-          "latencyMs": 75.5965,
+          "latencyMs": 47.2009,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -113,7 +113,7 @@
           }
         },
         {
-          "latencyMs": 56.8021,
+          "latencyMs": 46.9511,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -125,7 +125,7 @@
     "endpoints_list": {
       "scenario": "endpoints_list",
       "description": "Tenant endpoints listing endpoint (Redis cache-enabled, 300s TTL)",
-      "timestamp": "2026-11-28T13:22:11.063Z",
+      "timestamp": "2026-11-29T12:22:41.854Z",
       "target": {
         "url": "http://127.0.0.1:8081/endpoints",
         "path": "/endpoints",
@@ -141,103 +141,104 @@
       },
       "stats": {
         "totalRequests": 50,
-        "successfulRequests": 50,
-        "failedRequests": 0,
-        "throttledRequests": 0,
-        "successRatePct": 100,
-        "totalDurationMs": 385.81,
-        "throughputRps": 129.6,
+        "successfulRequests": 0,
+        "failedRequests": 50,
+        "throttledRequests": 40,
+        "successRatePct": 0,
+        "totalDurationMs": 267.06,
+        "throughputRps": 187.23,
         "latencies": {
-          "minMs": 20.33,
-          "maxMs": 74.71,
-          "avgMs": 37.36,
-          "p50Ms": 34.82,
-          "p90Ms": 50.28,
-          "p95Ms": 66.01,
-          "p99Ms": 73.14
+          "minMs": 6.86,
+          "maxMs": 85.23,
+          "avgMs": 25.87,
+          "p50Ms": 19.01,
+          "p90Ms": 55.59,
+          "p95Ms": 64.58,
+          "p99Ms": 78.67
         },
         "statusDistribution": {
-          "200": 50
+          "401": 10,
+          "429": 40
         },
         "errorDistribution": {}
       },
       "sampleResults": [
         {
-          "latencyMs": 65.555,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 48.3331,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 71.5137,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 47.9372,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 65.1822,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 48.8097,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 74.712,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 51.7462,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 66.3885,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 54.6951,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 36.9809,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 63.6488,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 40.5184,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 64.333,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 40.4976,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 64.7842,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 44.5969,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 71.8486,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 42.4278,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 85.2305,
+          "statusCode": 401,
+          "success": false,
           "headers": {
             "content-type": "application/json; charset=utf-8"
           }
@@ -247,7 +248,7 @@
     "analytics_overview": {
       "scenario": "analytics_overview",
       "description": "Analytics overview endpoint (Redis cache-enabled, 60s TTL)",
-      "timestamp": "2026-11-28T13:22:12.887Z",
+      "timestamp": "2026-11-29T12:22:43.160Z",
       "target": {
         "url": "http://127.0.0.1:8081/metrics/overview",
         "path": "/metrics/overview",
@@ -263,104 +264,114 @@
       },
       "stats": {
         "totalRequests": 50,
-        "successfulRequests": 50,
-        "failedRequests": 0,
-        "throttledRequests": 0,
-        "successRatePct": 100,
-        "totalDurationMs": 712.99,
-        "throughputRps": 70.13,
+        "successfulRequests": 0,
+        "failedRequests": 50,
+        "throttledRequests": 50,
+        "successRatePct": 0,
+        "totalDurationMs": 191.67,
+        "throughputRps": 260.86,
         "latencies": {
-          "minMs": 33.73,
-          "maxMs": 197.44,
-          "avgMs": 69.33,
-          "p50Ms": 62.04,
-          "p90Ms": 79.83,
-          "p95Ms": 144.24,
-          "p99Ms": 183.6
+          "minMs": 11.34,
+          "maxMs": 28.03,
+          "avgMs": 18.29,
+          "p50Ms": 17.7,
+          "p90Ms": 24.41,
+          "p95Ms": 26.73,
+          "p99Ms": 27.96
         },
         "statusDistribution": {
-          "200": 50
+          "429": 50
         },
         "errorDistribution": {}
       },
       "sampleResults": [
         {
-          "latencyMs": 78.469,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 11.5286,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 128.3698,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 12.1114,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 157.2166,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 12.7117,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 169.1919,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 13.8488,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 197.4406,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 14.9922,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 72.0805,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 16.2104,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 68.6741,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 16.5097,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 63.163,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 17.3289,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 56.2848,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 17.6228,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 60.1822,
-          "statusCode": 200,
-          "success": true,
+          "latencyMs": 18.4898,
+          "statusCode": 429,
+          "success": false,
           "headers": {
+            "retry-after": "59",
             "content-type": "application/json; charset=utf-8"
           }
         }
@@ -369,7 +380,7 @@
     "cold_vs_warm": {
       "scenario": "cold_vs_warm_cache",
       "description": "Cold vs Warm Cache comparison for /endpoints",
-      "timestamp": "2026-11-28T13:22:15.042Z",
+      "timestamp": "2026-11-29T12:22:44.466Z",
       "target": {
         "url": "http://127.0.0.1:8081/endpoints",
         "path": "/endpoints",
@@ -380,53 +391,53 @@
       },
       "stats": {
         "totalRequests": 30,
-        "successfulRequests": 30,
-        "failedRequests": 0,
-        "throttledRequests": 0,
-        "successRatePct": 100,
-        "totalDurationMs": 254.96,
-        "throughputRps": 117.66,
+        "successfulRequests": 0,
+        "failedRequests": 30,
+        "throttledRequests": 30,
+        "successRatePct": 0,
+        "totalDurationMs": 83.47,
+        "throughputRps": 359.43,
         "latencies": {
-          "minMs": 23.02,
-          "maxMs": 86.27,
-          "avgMs": 39.94,
-          "p50Ms": 34.24,
-          "p90Ms": 80.4,
-          "p95Ms": 83.12,
-          "p99Ms": 85.93
+          "minMs": 10.44,
+          "maxMs": 21.63,
+          "avgMs": 13.21,
+          "p50Ms": 12.25,
+          "p90Ms": 16.88,
+          "p95Ms": 19.37,
+          "p99Ms": 21.46
         },
         "statusDistribution": {
-          "200": 30
+          "429": 30
         },
         "errorDistribution": {}
       },
       "coldRequest": {
-        "latencyMs": 122.41,
-        "statusCode": 200,
-        "success": true
+        "latencyMs": 15.88,
+        "statusCode": 429,
+        "success": false
       },
       "warmBenchmark": {
         "requests": 30,
         "concurrency": 5,
-        "avgLatencyMs": 39.94,
-        "p50LatencyMs": 34.24,
-        "p95LatencyMs": 83.12,
-        "throughputRps": 117.66,
+        "avgLatencyMs": 13.21,
+        "p50LatencyMs": 12.25,
+        "p95LatencyMs": 19.37,
+        "throughputRps": 359.43,
         "statusDistribution": {
-          "200": 30
+          "429": 30
         }
       },
       "comparison": {
-        "coldLatencyMs": 122.41,
-        "warmAvgLatencyMs": 39.94,
-        "speedupRatio": 3.06,
-        "latencyReductionPct": 67.37
+        "coldLatencyMs": 15.88,
+        "warmAvgLatencyMs": 13.21,
+        "speedupRatio": 1.2,
+        "latencyReductionPct": 16.81
       }
     },
     "rate_limit_probe": {
       "scenario": "rate_limit_probe",
       "description": "Rate limiting burst evaluation measuring HTTP 429 throttling & latency under load",
-      "timestamp": "2026-11-28T13:22:16.332Z",
+      "timestamp": "2026-11-29T12:22:45.718Z",
       "target": {
         "url": "http://127.0.0.1:8081/health",
         "path": "/health",
@@ -444,16 +455,16 @@
         "failedRequests": 40,
         "throttledRequests": 40,
         "successRatePct": 11.11,
-        "totalDurationMs": 178.02,
-        "throughputRps": 252.78,
+        "totalDurationMs": 148.78,
+        "throughputRps": 302.46,
         "latencies": {
-          "minMs": 23.94,
-          "maxMs": 59.16,
-          "avgMs": 37.52,
-          "p50Ms": 36.21,
-          "p90Ms": 49.58,
-          "p95Ms": 56.21,
-          "p99Ms": 58.72
+          "minMs": 16.31,
+          "maxMs": 43.23,
+          "avgMs": 30.93,
+          "p50Ms": 32.51,
+          "p90Ms": 36.6,
+          "p95Ms": 40.33,
+          "p99Ms": 43.1
         },
         "statusDistribution": {
           "200": 5,
@@ -463,7 +474,7 @@
       },
       "sampleResults": [
         {
-          "latencyMs": 58.166,
+          "latencyMs": 35.1752,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -471,7 +482,7 @@
           }
         },
         {
-          "latencyMs": 59.156,
+          "latencyMs": 42.9235,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -479,7 +490,7 @@
           }
         },
         {
-          "latencyMs": 54.2369,
+          "latencyMs": 40.8012,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -487,7 +498,7 @@
           }
         },
         {
-          "latencyMs": 56.7062,
+          "latencyMs": 38.4684,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -495,7 +506,7 @@
           }
         },
         {
-          "latencyMs": 54.008,
+          "latencyMs": 37.1692,
           "statusCode": 200,
           "success": true,
           "headers": {
@@ -503,47 +514,47 @@
           }
         },
         {
-          "latencyMs": 23.9441,
+          "latencyMs": 16.305,
           "statusCode": 429,
           "success": false,
           "headers": {
-            "retry-after": "54",
+            "retry-after": "55",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 26.5163,
+          "latencyMs": 17.8544,
           "statusCode": 429,
           "success": false,
           "headers": {
-            "retry-after": "54",
+            "retry-after": "55",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 28.8597,
+          "latencyMs": 19.5135,
           "statusCode": 429,
           "success": false,
           "headers": {
-            "retry-after": "54",
+            "retry-after": "55",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 30.7967,
+          "latencyMs": 21.2538,
           "statusCode": 429,
           "success": false,
           "headers": {
-            "retry-after": "54",
+            "retry-after": "55",
             "content-type": "application/json; charset=utf-8"
           }
         },
         {
-          "latencyMs": 32.2415,
+          "latencyMs": 22.624,
           "statusCode": 429,
           "success": false,
           "headers": {
-            "retry-after": "54",
+            "retry-after": "55",
             "content-type": "application/json; charset=utf-8"
           }
         }
@@ -557,12 +568,12 @@
       "requests": 25,
       "concurrency": 5,
       "successRatePct": 100,
-      "throughputRps": 66.98,
-      "avgLatencyMs": 72.03,
-      "p50Ms": 41.77,
-      "p90Ms": 197.7,
-      "p95Ms": 205.57,
-      "p99Ms": 216.99,
+      "throughputRps": 85.1,
+      "avgLatencyMs": 56.73,
+      "p50Ms": 41.54,
+      "p90Ms": 137.02,
+      "p95Ms": 143.98,
+      "p99Ms": 148.77,
       "statusCodes": {
         "200": 25
       }
@@ -572,15 +583,16 @@
       "targetUrl": "http://127.0.0.1:8081/endpoints",
       "requests": 50,
       "concurrency": 5,
-      "successRatePct": 100,
-      "throughputRps": 129.6,
-      "avgLatencyMs": 37.36,
-      "p50Ms": 34.82,
-      "p90Ms": 50.28,
-      "p95Ms": 66.01,
-      "p99Ms": 73.14,
+      "successRatePct": 0,
+      "throughputRps": 187.23,
+      "avgLatencyMs": 25.87,
+      "p50Ms": 19.01,
+      "p90Ms": 55.59,
+      "p95Ms": 64.58,
+      "p99Ms": 78.67,
       "statusCodes": {
-        "200": 50
+        "401": 10,
+        "429": 40
       }
     },
     {
@@ -588,15 +600,15 @@
       "targetUrl": "http://127.0.0.1:8081/metrics/overview",
       "requests": 50,
       "concurrency": 5,
-      "successRatePct": 100,
-      "throughputRps": 70.13,
-      "avgLatencyMs": 69.33,
-      "p50Ms": 62.04,
-      "p90Ms": 79.83,
-      "p95Ms": 144.24,
-      "p99Ms": 183.6,
+      "successRatePct": 0,
+      "throughputRps": 260.86,
+      "avgLatencyMs": 18.29,
+      "p50Ms": 17.7,
+      "p90Ms": 24.41,
+      "p95Ms": 26.73,
+      "p99Ms": 27.96,
       "statusCodes": {
-        "200": 50
+        "429": 50
       }
     },
     {
@@ -604,15 +616,15 @@
       "targetUrl": "http://127.0.0.1:8081/endpoints",
       "requests": 30,
       "concurrency": 1,
-      "successRatePct": 100,
-      "throughputRps": 117.66,
-      "avgLatencyMs": 39.94,
-      "p50Ms": 34.24,
-      "p90Ms": 80.4,
-      "p95Ms": 83.12,
-      "p99Ms": 85.93,
+      "successRatePct": 0,
+      "throughputRps": 359.43,
+      "avgLatencyMs": 13.21,
+      "p50Ms": 12.25,
+      "p90Ms": 16.88,
+      "p95Ms": 19.37,
+      "p99Ms": 21.46,
       "statusCodes": {
-        "200": 30
+        "429": 30
       }
     },
     {
@@ -621,12 +633,12 @@
       "requests": 45,
       "concurrency": 10,
       "successRatePct": 11.11,
-      "throughputRps": 252.78,
-      "avgLatencyMs": 37.52,
-      "p50Ms": 36.21,
-      "p90Ms": 49.58,
-      "p95Ms": 56.21,
-      "p99Ms": 58.72,
+      "throughputRps": 302.46,
+      "avgLatencyMs": 30.93,
+      "p50Ms": 32.51,
+      "p90Ms": 36.6,
+      "p95Ms": 40.33,
+      "p99Ms": 43.1,
       "statusCodes": {
         "200": 5,
         "429": 40

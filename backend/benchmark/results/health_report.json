@@ -1,7 +1,7 @@
 {
   "scenario": "health",
   "description": "Health check endpoint latency and throughput (DB + Redis connectivity)",
-  "timestamp": "2026-11-28T13:22:09.554Z",
+  "timestamp": "2026-11-29T12:22:40.469Z",
   "target": {
     "url": "http://127.0.0.1:8081/health",
     "path": "/health",
@@ -19,16 +19,16 @@
     "failedRequests": 0,
     "throttledRequests": 0,
     "successRatePct": 100,
-    "totalDurationMs": 373.22,
-    "throughputRps": 66.98,
+    "totalDurationMs": 293.77,
+    "throughputRps": 85.1,
     "latencies": {
-      "minMs": 19.1,
-      "maxMs": 220.25,
-      "avgMs": 72.03,
-      "p50Ms": 41.77,
-      "p90Ms": 197.7,
-      "p95Ms": 205.57,
-      "p99Ms": 216.99
+      "minMs": 20.86,
+      "maxMs": 149.86,
+      "avgMs": 56.73,
+      "p50Ms": 41.54,
+      "p90Ms": 137.02,
+      "p95Ms": 143.98,
+      "p99Ms": 148.77
     },
     "statusDistribution": {
       "200": 25
@@ -37,7 +37,7 @@
   },
   "sampleResults": [
     {
-      "latencyMs": 135.6334,
+      "latencyMs": 98.2484,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -45,7 +45,7 @@
       }
     },
     {
-      "latencyMs": 220.254,
+      "latencyMs": 145.3243,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -53,7 +53,7 @@
       }
     },
     {
-      "latencyMs": 201.235,
+      "latencyMs": 138.6272,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -61,7 +61,7 @@
       }
     },
     {
-      "latencyMs": 206.6478,
+      "latencyMs": 134.6065,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -69,7 +69,7 @@
       }
     },
     {
-      "latencyMs": 192.3942,
+      "latencyMs": 149.858,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -77,7 +77,7 @@
       }
     },
     {
-      "latencyMs": 36.1907,
+      "latencyMs": 21.1131,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -85,7 +85,7 @@
       }
     },
     {
-      "latencyMs": 55.932,
+      "latencyMs": 47.0718,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -93,7 +93,7 @@
       }
     },
     {
-      "latencyMs": 57.6618,
+      "latencyMs": 47.7685,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -101,7 +101,7 @@
       }
     },
     {
-      "latencyMs": 75.5965,
+      "latencyMs": 47.2009,
       "statusCode": 200,
       "success": true,
       "headers": {
@@ -109,7 +109,7 @@
       }
     },
     {
-      "latencyMs": 56.8021,
+      "latencyMs": 46.9511,
       "statusCode": 200,
       "success": true,
       "headers": {

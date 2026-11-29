@@ -104,6 +104,110 @@ describe('JdbcDeliveryRepository', () => {
     });
   });
 
+  describe('claimBatch', () => {
+    it('should claim multiple eligible deliveries in a single atomic CTE query when passed endpoint array', async () => {
+      const mockRows = [
+        {
+          id: 'delivery-1',
+          event_id: 'event-1',
+          endpoint_id: 'endpoint-1',
+          seq: 1,
+          state: 'IN_FLIGHT',
+          attempt_count: 0,
+          next_attempt_at: new Date(),
+          lease_until: new Date(),
+          last_error: null,
+          created_at: new Date(),
+          updated_at: new Date(),
+        },
+        {
+          id: 'delivery-2',
+          event_id: 'event-2',
+          endpoint_id: 'endpoint-2',
+          seq: 1,
+          state: 'IN_FLIGHT',
+          attempt_count: 0,
+          next_attempt_at: new Date(),
+          lease_until: new Date(),
+          last_error: null,
+          created_at: new Date(),
+          updated_at: new Date(),
+        },
+      ];
+
+      query.mockResolvedValue({ rows: mockRows });
+
+      const endpointIds = ['endpoint-1', 'endpoint-2'];
+      const claimed = await deliveryRepository.claimBatch(endpointIds, 30000);
+
+      expect(query).toHaveBeenCalledTimes(1);
+      const [sql, params] = query.mock.calls[0];
+
+      expect(sql).toContain('WITH due_candidates AS');
+      expect(sql).toContain('WHERE d.endpoint_id = ANY($1::uuid[])');
+      expect(sql).toContain('FOR UPDATE SKIP LOCKED');
+      expect(sql).toContain("SET state = 'IN_FLIGHT'");
+      expect(sql).toContain('make_interval(secs => $2)');
+
+      expect(params[0]).toEqual(endpointIds);
+      expect(params[1]).toBe(30);
+      expect(params[2]).toBe(2);
+
+      expect(claimed).toHaveLength(2);
+      expect(claimed[0].id).toBe('delivery-1');
+      expect(claimed[0].state.toString()).toBe('IN_FLIGHT');
+    });
+
+    it('should enforce per-endpoint strict FIFO ordering via sequence check in CTE', async () => {
+      query.mockResolvedValue({ rows: [] });
+
+      await deliveryRepository.claimBatch(['endpoint-1'], 30000);
+
+      const [sql] = query.mock.calls[0];
+      expect(sql).toContain('SELECT MIN(d2.seq)');
+      expect(sql).toContain('WHERE d2.endpoint_id = d.endpoint_id');
+      expect(sql).toContain("AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')");
+    });
+
+    it('should claim by limit number across active endpoints when target is a number', async () => {
+      query.mockResolvedValue({ rows: [] });
+
+      await deliveryRepository.claimBatch(10, 45000);
+
+      const [sql, params] = query.mock.calls[0];
+      expect(sql).toContain('JOIN endpoints e ON d.endpoint_id = e.id');
+      expect(sql).toContain('WHERE e.active = true');
+      expect(params[0]).toBe(10);
+      expect(params[1]).toBe(45);
+    });
+
+    it('should return empty array without querying database when given empty endpoint array', async () => {
+      const claimed = await deliveryRepository.claimBatch([], 30000);
+
+      expect(claimed).toEqual([]);
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('should use client.query when client option is provided', async () => {
+      const mockClient = {
+        query: vi.fn().mockResolvedValue({ rows: [] }),
+      };
+
+      await deliveryRepository.claimBatch(['ep-1'], 30000, { client: mockClient });
+
+      expect(mockClient.query).toHaveBeenCalledTimes(1);
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('should propagate database errors cleanly', async () => {
+      query.mockRejectedValue(new Error('Connection reset by peer'));
+
+      await expect(deliveryRepository.claimBatch(['ep-1'], 30000)).rejects.toThrow(
+        'Connection reset by peer'
+      );
+    });
+  });
+
   describe('releaseLease', () => {
     it('should release lease and update state', async () => {
       const mockRow = {

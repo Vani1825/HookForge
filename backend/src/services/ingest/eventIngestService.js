@@ -7,6 +7,7 @@ import eventRepository from '../../repositories/jdbc/eventRepository.js';
 import { transaction } from '../../config/database.js';
 import config from '../../config/index.js';
 import { PayloadTooLargeError } from '../../middleware/errorHandler.js';
+import backpressureService from '../resilience/backpressureService.js';
 import logger from '../../utils/logger.js';
 
 /**
@@ -52,7 +53,12 @@ export async function ingest(tenantId, idempotencyKey, payloadJson) {
       };
     }
 
-    // 2. Batch fan-out: allocate sequences and enqueue deliveries in a single set-based SQL operation
+    // 2. Admission control (Backpressure): Enforce queue depth high-water mark for NEW events
+    if (backpressureService.isEnabled()) {
+      await backpressureService.checkIngestCapacity(tenantId, client);
+    }
+
+    // 3. Batch fan-out: allocate sequences and enqueue deliveries in a single set-based SQL operation
     const deliveries = await eventRepository.enqueueBatch(tenantId, event.id, client);
     const deliveriesEnqueued = deliveries.length;
 

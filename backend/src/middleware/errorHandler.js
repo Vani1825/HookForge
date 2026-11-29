@@ -67,6 +67,19 @@ export class RateLimitError extends ApiError {
   }
 }
 
+export class QueueCapacityExceededError extends ApiError {
+  constructor(
+    message = 'System is currently saturated with pending webhook deliveries; please retry later',
+    retryAfterSeconds = 30,
+    scope = 'system'
+  ) {
+    super('queue_capacity_exceeded', message, 429);
+    this.name = 'QueueCapacityExceededError';
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.scope = scope;
+  }
+}
+
 /**
  * Error handler middleware
  */
