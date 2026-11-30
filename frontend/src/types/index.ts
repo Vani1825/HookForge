@@ -185,11 +185,53 @@ export interface IngestResult {
 }
 
 export interface WorkerHealth {
-  status: 'up' | 'down' | 'degraded' | 'unavailable' | 'unknown'
+  status: 'up' | 'down' | 'degraded' | 'unavailable' | 'unknown' | 'healthy' | 'unhealthy' | 'stopped'
+  isRunning?: boolean
   activeWorkers?: number | null
   currentlyProcessing?: number | null
   lastHeartbeat?: string | null
+  uptimeSeconds?: number | null
+  uptimeMs?: number | null
+  startedAt?: string | null
+  concurrencyLimit?: number | null
+  availableSlots?: number | null
+  totalProcessed?: number | null
+  successfulJobs?: number | null
+  failedJobs?: number | null
+  isStale?: boolean
   error?: string
+}
+
+export interface QueueMetrics {
+  totalQueued: number
+  totalDeliveries: number
+  pendingCount: number
+  pendingDeliveries: number
+  inFlightCount: number
+  currentlyProcessing: number
+  scheduledCount: number
+  scheduledDeliveries: number
+  retryingCount: number
+  deadLetterCount: number
+  failedDeliveries: number
+  succeededCount: number
+  succeededDeliveries: number
+  failedCount: number
+  queueBacklog: number
+  activeQueueLoad: number
+  queueProcessingRate: number
+  averageWaitingTimeMs: number
+  oldestPendingAgeSeconds: number
+  workerActivity?: {
+    status: string
+    activeWorkers: number
+    currentlyProcessing: number
+    availableSlots: number
+    lastHeartbeat?: string | null
+    concurrencyLimit: number
+    uptimeSeconds: number
+  }
+  timestamp?: string
 }
 
 export interface RedisHealthInfo {

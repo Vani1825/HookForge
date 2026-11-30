@@ -20,6 +20,7 @@ export const LEASE_DURATION_MS = config?.dispatcher?.leaseMarginMs ?? 30000;
 export const POLL_INTERVAL_MS = config?.dispatcher?.pollIntervalMs ?? 1000;
 export const LEASE_REAPER_INTERVAL_MS = config?.dispatcher?.reaperIntervalMs ?? 60000;
 export const WORKER_CONCURRENCY = config?.dispatcher?.workerConcurrency ?? 50;
+export const STALE_WORKER_THRESHOLD_MS = config?.dispatcher?.staleThresholdMs ?? 30000;
 
 let isRunning = false;
 let isPolling = false;
@@ -27,6 +28,10 @@ let pollTimer = null;
 let reaperTimer = null;
 let replenishTimer = null;
 let lastHeartbeat = null;
+let startedAt = null;
+let successfulJobs = 0;
+let failedJobs = 0;
+let totalProcessed = 0;
 let currentConcurrency = WORKER_CONCURRENCY;
 
 // Active worker tracking map: deliveryId -> { delivery, endpoint, startTime, promise }
@@ -64,6 +69,11 @@ export function setConcurrency(newLimit) {
 export function resetWorkerPool() {
   isRunning = false;
   isPolling = false;
+  startedAt = null;
+  lastHeartbeat = null;
+  successfulJobs = 0;
+  failedJobs = 0;
+  totalProcessed = 0;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
@@ -159,7 +169,16 @@ export async function processDelivery(delivery, endpoint) {
 
     // Handle outcome
     await handleOutcome(delivery, attempt.outcome, attempt, endpoint);
+
+    totalProcessed++;
+    if (attempt?.outcome?.value === 'SUCCESS' || attempt?.outcome === 'SUCCESS') {
+      successfulJobs++;
+    } else {
+      failedJobs++;
+    }
   } catch (error) {
+    totalProcessed++;
+    failedJobs++;
     logger.error('Error processing delivery', {
       deliveryId: delivery.id,
       endpointId: endpoint.id,
@@ -349,6 +368,7 @@ export function start() {
   }
 
   isRunning = true;
+  startedAt = Date.now();
   lastHeartbeat = new Date().toISOString();
   logger.info('Starting dispatcher continuous worker pool', {
     concurrency: currentConcurrency,
@@ -428,17 +448,92 @@ export async function stop(options = {}) {
 }
 
 /**
+ * Record a successful job completion (for external or test tracking).
+ */
+export function recordJobSuccess() {
+  totalProcessed++;
+  successfulJobs++;
+}
+
+/**
+ * Record a failed job completion (for external or test tracking).
+ */
+export function recordJobFailure() {
+  totalProcessed++;
+  failedJobs++;
+}
+
+/**
+ * Reset worker job counters (primarily for test isolation).
+ */
+export function resetWorkerStats() {
+  successfulJobs = 0;
+  failedJobs = 0;
+  totalProcessed = 0;
+}
+
+/**
+ * Detailed worker health and telemetry report.
+ * Evaluates heartbeat age, active worker task leases, and processing throughput.
+ * @returns {Object} Comprehensive worker health metrics
+ */
+export function getWorkerHealth() {
+  const now = Date.now();
+  const heartbeatAgeMs = lastHeartbeat ? Math.max(0, now - new Date(lastHeartbeat).getTime()) : null;
+  const isStale = isRunning && heartbeatAgeMs !== null && heartbeatAgeMs > STALE_WORKER_THRESHOLD_MS;
+
+  const staleWorkers = Array.from(activeWorkers.values())
+    .filter((w) => now - w.startTime > LEASE_DURATION_MS)
+    .map((w) => ({
+      deliveryId: w.delivery.id,
+      endpointId: w.endpoint?.id,
+      elapsedMs: now - w.startTime,
+      leaseDurationMs: LEASE_DURATION_MS,
+    }));
+
+  let status = 'stopped';
+  if (isRunning) {
+    status = (isStale || staleWorkers.length > 0) ? 'unhealthy' : 'healthy';
+  }
+
+  const uptimeMs = isRunning && startedAt ? Math.max(0, now - startedAt) : 0;
+
+  return {
+    status,
+    isRunning,
+    isStale,
+    uptimeSeconds: Math.floor(uptimeMs / 1000),
+    uptimeMs,
+    startedAt: startedAt ? new Date(startedAt).toISOString() : null,
+    lastHeartbeat,
+    heartbeatAgeMs,
+    concurrencyLimit: currentConcurrency,
+    activeWorkers: isRunning ? currentConcurrency : 0,
+    currentlyProcessing: activeWorkers.size,
+    availableSlots: Math.max(0, currentConcurrency - activeWorkers.size),
+    totalProcessed,
+    successfulJobs,
+    failedJobs,
+    staleWorkersCount: staleWorkers.length,
+    staleWorkers,
+  };
+}
+
+/**
  * Get current worker telemetry and status.
  * @returns {Object} Genuine worker health telemetry
  */
 export function getWorkerStatus() {
+  const health = getWorkerHealth();
   return {
-    isRunning,
-    lastHeartbeat,
-    activeWorkers: isRunning ? currentConcurrency : 0,
-    currentlyProcessing: activeWorkers.size,
-    availableSlots: Math.max(0, currentConcurrency - activeWorkers.size),
-    concurrencyLimit: currentConcurrency,
+    ...health,
+    isRunning: health.isRunning,
+    lastHeartbeat: health.lastHeartbeat,
+    activeWorkers: health.activeWorkers,
+    currentlyProcessing: health.currentlyProcessing,
+    availableSlots: health.availableSlots,
+    concurrencyLimit: health.concurrencyLimit,
+    status: health.status === 'healthy' ? 'up' : health.status === 'stopped' ? 'down' : 'degraded',
   };
 }
 
@@ -448,6 +543,10 @@ export default {
   poll,
   processDelivery,
   getWorkerStatus,
+  getWorkerHealth,
+  recordJobSuccess,
+  recordJobFailure,
+  resetWorkerStats,
   getConcurrency,
   setConcurrency,
   resetWorkerPool,
@@ -457,4 +556,5 @@ export default {
   LEASE_REAPER_INTERVAL_MS,
   LEASE_DURATION_MS,
   WORKER_CONCURRENCY,
+  STALE_WORKER_THRESHOLD_MS,
 };

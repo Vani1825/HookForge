@@ -15,6 +15,7 @@ import type {
   TimeSeriesDataPoint,
   StatusDistribution,
   WorkerHealth,
+  QueueMetrics,
   ScheduleDeliveryInput,
   BulkReplayResult,
   EndpointTestResult,
@@ -101,6 +102,8 @@ interface AppContextValue {
     applyTemplate: (id: string, overrides?: Record<string, unknown>) => Promise<TemplateApplyResult>
     createEndpointFromTemplate: (id: string, overrides?: Record<string, unknown>) => Promise<Endpoint>
     getRedisMonitoring: () => Promise<RedisMonitoringOverview>
+    getWorkerHealth: () => Promise<WorkerHealth>
+    getQueueMetrics: () => Promise<QueueMetrics>
   }
 }
 
@@ -499,6 +502,68 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return mockStore.getRedisMonitoring()
       }
       return monitoringApi.getRedisMonitoring()
+    },
+    getWorkerHealth: async (): Promise<WorkerHealth> => {
+      if (mode === 'demo') {
+        return {
+          status: 'healthy',
+          isRunning: true,
+          activeWorkers: 50,
+          currentlyProcessing: 0,
+          lastHeartbeat: new Date().toISOString(),
+          uptimeSeconds: 3600,
+          successfulJobs: 100,
+          failedJobs: 0,
+        }
+      }
+      return metricsApi.fetchWorkerHealth()
+    },
+    getQueueMetrics: async (): Promise<QueueMetrics> => {
+      if (mode === 'demo') {
+        const m = mockStore.getOverviewMetrics()
+        const pendingCount = m.pendingCount ?? m.pendingDeliveries ?? 0
+        const inFlightCount = m.inFlightCount ?? m.currentlyProcessing ?? 0
+        const retryingCount = m.retryingCount ?? 0
+        const deadLetterCount = m.deadLetterCount ?? m.failedDeliveries ?? 0
+        const succeededCount = m.succeededDeliveries ?? 0
+        const failedCount = m.failedDeliveries ?? 0
+        const queueBacklog = m.queueBacklog ?? (pendingCount + retryingCount)
+        const currentlyProcessing = m.currentlyProcessing ?? inFlightCount
+        const totalDeliveries = m.totalDeliveries ?? 0
+
+        return {
+          totalQueued: totalDeliveries,
+          totalDeliveries,
+          pendingCount,
+          pendingDeliveries: pendingCount,
+          inFlightCount,
+          currentlyProcessing,
+          scheduledCount: 0,
+          scheduledDeliveries: 0,
+          retryingCount,
+          deadLetterCount,
+          failedDeliveries: deadLetterCount,
+          succeededCount,
+          succeededDeliveries: succeededCount,
+          failedCount,
+          queueBacklog,
+          activeQueueLoad: queueBacklog + inFlightCount,
+          queueProcessingRate: 1.5,
+          averageWaitingTimeMs: 45,
+          oldestPendingAgeSeconds: pendingCount > 0 ? 10 : 0,
+          workerActivity: {
+            status: 'healthy',
+            activeWorkers: 50,
+            currentlyProcessing,
+            availableSlots: Math.max(0, 50 - currentlyProcessing),
+            lastHeartbeat: new Date().toISOString(),
+            concurrencyLimit: 50,
+            uptimeSeconds: 3600,
+          },
+          timestamp: new Date().toISOString(),
+        }
+      }
+      return metricsApi.fetchQueueMetrics()
     },
   }), [mode])
 

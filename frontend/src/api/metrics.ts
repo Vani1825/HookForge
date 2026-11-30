@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { OverviewMetrics, TimeSeriesDataPoint, StatusDistribution } from '../types'
+import type { OverviewMetrics, TimeSeriesDataPoint, StatusDistribution, WorkerHealth, QueueMetrics } from '../types'
 
 export interface MetricsQueryParams {
   created_after?: string
@@ -61,4 +61,18 @@ export async function fetchStatusDistribution(params?: MetricsQueryParams): Prom
     ? await apiClient.get<any>('/metrics/distribution', { params: p })
     : await apiClient.get<any>('/metrics/distribution')
   return Array.isArray(res) ? res : res?.statusDistribution || []
+}
+
+/**
+ * Fetch real-time worker health, concurrency, and telemetry from GET /metrics/workers.
+ */
+export async function fetchWorkerHealth(): Promise<WorkerHealth> {
+  return apiClient.get<WorkerHealth>('/metrics/workers')
+}
+
+/**
+ * Fetch delivery queue backlog, waiting time, and processing rate from GET /metrics/queue.
+ */
+export async function fetchQueueMetrics(): Promise<QueueMetrics> {
+  return apiClient.get<QueueMetrics>('/metrics/queue')
 }
