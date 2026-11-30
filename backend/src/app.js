@@ -23,6 +23,8 @@ import deliveriesRouter from './routes/deliveries.js';
 import metricsRouter from './routes/metrics.js';
 import templatesRouter from './routes/templates.js';
 import authRouter from './routes/auth.js';
+import auditRouter from './routes/audit.js';
+import securityRouter from './routes/security.js';
 
 const app = express();
 
@@ -71,6 +73,10 @@ app.use('/events', apiChain, eventsRouter);
 app.use('/deliveries', apiChain, deliveriesRouter);
 app.use('/metrics', apiChain, metricsRouter);
 app.use('/templates', apiChain, templatesRouter);
+app.use('/audit-logs', apiChain, auditRouter);
+app.use('/api/v1/audit-logs', apiChain, auditRouter);
+app.use('/security', apiChain, securityRouter);
+app.use('/api/v1/security', apiChain, securityRouter);
 
 // 404 handler
 app.use(notFoundHandler);

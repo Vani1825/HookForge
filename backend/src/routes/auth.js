@@ -1,10 +1,10 @@
 /**
  * Auth Router - SaaS user registration, login, session inspection, password recovery,
- * workspace switching, and API key management.
+ * workspace switching, API key management, and RBAC team members.
  */
 
 import { Router } from 'express';
-import { body, validationResult } from 'express-validator';
+import { body, param, validationResult } from 'express-validator';
 import authService from '../services/auth/authService.js';
 import {
   requireSessionAuth,
@@ -12,6 +12,7 @@ import {
   SESSION_COOKIE_NAME,
   WORKSPACE_COOKIE_NAME,
 } from '../middleware/sessionAuth.js';
+import { requirePermission, PERMISSIONS } from '../middleware/rbac.js';
 import { ValidationError, ForbiddenError } from '../middleware/errorHandler.js';
 
 const router = Router();
@@ -63,7 +64,7 @@ router.post(
       if (result.currentWorkspace?.id) {
         res.cookie(WORKSPACE_COOKIE_NAME, result.currentWorkspace.id, {
           ...getCookieOptions(),
-          httpOnly: false, // Accessible to frontend script for header sync if desired
+          httpOnly: false,
         });
       }
 
@@ -98,7 +99,7 @@ router.post(
       }
 
       const { email, password } = req.body;
-      const result = await authService.login({ email, password });
+      const result = await authService.login({ email, password, ip: req.ip });
 
       // Set session cookie
       res.cookie(SESSION_COOKIE_NAME, result.sessionToken, getCookieOptions());
@@ -129,7 +130,7 @@ router.post('/logout', async (req, res, next) => {
   try {
     const token = extractSessionToken(req);
     if (token) {
-      await authService.logout(token);
+      await authService.logout(token, req.tenantId || req.headers['x-tenant-id']);
     }
     res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
     res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
@@ -258,7 +259,7 @@ router.post(
  * GET /auth/api-keys
  * List API keys for the user's active workspace.
  */
-router.get('/api-keys', requireSessionAuth, async (req, res, next) => {
+router.get('/api-keys', requireSessionAuth, requirePermission(PERMISSIONS.API_KEYS_READ), async (req, res, next) => {
   try {
     const keys = await authService.listApiKeysForTenant(req.tenantId);
     if (keys && typeof keys === 'object' && Array.isArray(keys.apiKeys)) {
@@ -274,21 +275,45 @@ router.get('/api-keys', requireSessionAuth, async (req, res, next) => {
 /**
  * POST /auth/api-keys
  * Generate a new API key for the user's active workspace.
- * Requires OWNER or ADMIN role.
  */
 router.post(
   '/api-keys',
   requireSessionAuth,
+  requirePermission(PERMISSIONS.API_KEYS_MANAGE),
   [body('name').optional().trim()],
   async (req, res, next) => {
     try {
-      if (req.workspaceRole !== 'OWNER' && req.workspaceRole !== 'ADMIN') {
-        throw new ForbiddenError('Only workspace Owners and Admins can create API keys');
+      const { name } = req.body;
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const created = await authService.createApiKeyForTenant(req.tenantId, name || 'API Key', actor);
+      res.status(201).json(created);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * POST /auth/api-keys/:id/rotate
+ * Rotate an existing API key: creates a new key and revokes the old one.
+ */
+router.post(
+  '/api-keys/:id/rotate',
+  requireSessionAuth,
+  requirePermission(PERMISSIONS.API_KEYS_MANAGE),
+  [param('id').isUUID().withMessage('Valid key UUID required'), body('name').optional().trim()],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
       }
 
+      const { id } = req.params;
       const { name } = req.body;
-      const created = await authService.createApiKeyForTenant(req.tenantId, name || 'API Key');
-      res.status(201).json(created);
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const rotated = await authService.rotateApiKeyForTenant(id, req.tenantId, name, actor);
+      res.status(200).json(rotated);
     } catch (err) {
       next(err);
     }
@@ -298,24 +323,147 @@ router.post(
 /**
  * DELETE /auth/api-keys/:id
  * Revoke an existing API key.
- * Requires OWNER or ADMIN role.
  */
-router.delete('/api-keys/:id', requireSessionAuth, async (req, res, next) => {
+router.delete(
+  '/api-keys/:id',
+  requireSessionAuth,
+  requirePermission(PERMISSIONS.API_KEYS_MANAGE),
+  [param('id').isUUID().withMessage('Valid key UUID required')],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
+      }
+
+      const { id } = req.params;
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const revoked = await authService.revokeApiKeyForTenant(id, req.tenantId, actor);
+      if (!revoked) {
+        return res.status(404).json({ error: 'Not Found', message: 'API key not found or already revoked' });
+      }
+
+      res.status(200).json({ success: true, message: 'API key revoked successfully' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * GET /auth/members
+ * List all members of the active workspace.
+ */
+router.get('/members', requireSessionAuth, requirePermission(PERMISSIONS.MEMBERS_READ), async (req, res, next) => {
   try {
-    if (req.workspaceRole !== 'OWNER' && req.workspaceRole !== 'ADMIN') {
-      throw new ForbiddenError('Only workspace Owners and Admins can revoke API keys');
-    }
-
-    const { id } = req.params;
-    const revoked = await authService.revokeApiKeyForTenant(id, req.tenantId);
-    if (!revoked) {
-      return res.status(404).json({ error: 'Not Found', message: 'API key not found or already revoked' });
-    }
-
-    res.status(200).json({ success: true, message: 'API key revoked successfully' });
+    const members = await authService.listMembersForTenant(req.tenantId);
+    res.status(200).json({ members });
   } catch (err) {
     next(err);
   }
 });
+
+/**
+ * POST /auth/members
+ * Invite or add a member to the active workspace.
+ */
+router.post(
+  '/members',
+  requireSessionAuth,
+  requirePermission(PERMISSIONS.MEMBERS_MANAGE),
+  [
+    body('email').isEmail().normalizeEmail().withMessage('Valid email is required'),
+    body('role').optional().isIn(['ADMIN', 'DEVELOPER', 'MEMBER', 'VIEWER']).withMessage('Invalid role'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
+      }
+
+      const { email, role } = req.body;
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const member = await authService.inviteMemberToTenant({
+        tenantId: req.tenantId,
+        email,
+        role: role || 'DEVELOPER',
+        actor,
+      });
+      res.status(201).json(member);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /auth/members/:id
+ * Update a member's role in the active workspace.
+ */
+router.patch(
+  '/members/:id',
+  requireSessionAuth,
+  requirePermission(PERMISSIONS.MEMBERS_MANAGE),
+  [
+    param('id').isUUID().withMessage('Valid user UUID required'),
+    body('role').isIn(['OWNER', 'ADMIN', 'DEVELOPER', 'MEMBER', 'VIEWER']).withMessage('Valid role required'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
+      }
+
+      const { id } = req.params;
+      const { role } = req.body;
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const updated = await authService.updateMemberRoleInTenant({
+        tenantId: req.tenantId,
+        memberUserId: id,
+        newRole: role,
+        actor,
+      });
+      res.status(200).json(updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /auth/members/:id
+ * Remove a member from the active workspace.
+ */
+router.delete(
+  '/members/:id',
+  requireSessionAuth,
+  requirePermission(PERMISSIONS.MEMBERS_MANAGE),
+  [param('id').isUUID().withMessage('Valid user UUID required')],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
+      }
+
+      const { id } = req.params;
+      const actor = { userId: req.user?.id, email: req.user?.email };
+      const removed = await authService.removeMemberFromTenant({
+        tenantId: req.tenantId,
+        memberUserId: id,
+        actor,
+      });
+      if (!removed) {
+        return res.status(404).json({ error: 'Not Found', message: 'Member not found in workspace' });
+      }
+
+      res.status(200).json({ success: true, message: 'Member removed from workspace' });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;
