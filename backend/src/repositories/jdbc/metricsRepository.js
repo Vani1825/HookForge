@@ -371,8 +371,127 @@ export async function getStatusDistribution(tenantId, filters = {}) {
   }
 }
 
+/**
+ * Get real-time delivery queue telemetry and performance metrics.
+ * Provides tenant-isolated counts for all lifecycle states, queue backlog,
+ * processing throughput rate, waiting time, and oldest pending delivery age.
+ *
+ * @param {string|null} [tenantId] - Optional tenant UUID for tenant scoping
+ * @returns {Promise<Object>} Comprehensive queue metrics
+ */
+export async function getQueueMetrics(tenantId = null) {
+  try {
+    const conditions = [];
+    const params = [];
+    let idx = 1;
+
+    if (tenantId) {
+      conditions.push(`ep.tenant_id = $${idx++}`);
+      params.push(tenantId);
+    }
+
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    // Primary queue snapshot query
+    const mainQuery = `
+      SELECT
+        count(*)::int AS total_deliveries,
+        count(CASE WHEN d.state = 'PENDING' THEN 1 END)::int AS pending_count,
+        count(CASE WHEN d.state = 'IN_FLIGHT' THEN 1 END)::int AS in_flight_count,
+        count(CASE WHEN d.state = 'SCHEDULED' THEN 1 END)::int AS scheduled_count,
+        count(CASE WHEN d.state = 'RETRYING' THEN 1 END)::int AS retrying_count,
+        count(CASE WHEN d.state = 'DEAD' THEN 1 END)::int AS dead_letter_count,
+        count(CASE WHEN d.state = 'SUCCEEDED' THEN 1 END)::int AS succeeded_count,
+        COALESCE(
+          EXTRACT(EPOCH FROM (NOW() - MIN(CASE WHEN d.state IN ('PENDING', 'RETRYING') THEN d.created_at END)))::int,
+          0
+        ) AS oldest_pending_age_seconds,
+        COALESCE(
+          ROUND(AVG(
+            CASE
+              WHEN d.state IN ('PENDING', 'RETRYING') THEN EXTRACT(EPOCH FROM (NOW() - d.created_at)) * 1000
+              WHEN d.last_attempt_at IS NOT NULL THEN EXTRACT(EPOCH FROM (d.last_attempt_at - d.created_at)) * 1000
+              ELSE NULL
+            END
+          ))::int,
+          0
+        ) AS average_waiting_time_ms
+      FROM deliveries d
+      JOIN endpoints ep ON d.endpoint_id = ep.id
+      ${whereClause}
+    `;
+
+    // Recent throughput rate query (attempts over past 5 minutes)
+    const rateConditions = [...conditions];
+    const rateParams = [...params];
+    rateConditions.push(`da.created_at >= NOW() - INTERVAL '5 minutes'`);
+    const rateWhere = `WHERE ${rateConditions.join(' AND ')}`;
+
+    const rateQuery = `
+      SELECT count(*)::int AS recent_attempts
+      FROM delivery_attempts da
+      JOIN deliveries d ON da.delivery_id = d.id
+      JOIN endpoints ep ON d.endpoint_id = ep.id
+      ${rateWhere}
+    `;
+
+    const [mainResult, rateResult] = await Promise.all([
+      query(mainQuery, params),
+      Promise.resolve(query(rateQuery, rateParams)).catch((err) => {
+        logger.warn('Failed to query delivery attempts for processing rate', { error: err.message });
+        return { rows: [{ recent_attempts: 0 }] };
+      }),
+    ]);
+
+    const row = mainResult.rows[0] || {};
+    const totalDeliveries = row.total_deliveries || 0;
+    const pendingCount = row.pending_count || 0;
+    const inFlightCount = row.in_flight_count || 0;
+    const scheduledCount = row.scheduled_count || 0;
+    const retryingCount = row.retrying_count || 0;
+    const deadLetterCount = row.dead_letter_count || 0;
+    const succeededCount = row.succeeded_count || 0;
+    const failedCount = deadLetterCount;
+    const queueBacklog = pendingCount + retryingCount;
+    const activeQueueLoad = queueBacklog + inFlightCount;
+    const oldestPendingAgeSeconds = row.oldest_pending_age_seconds || 0;
+    const averageWaitingTimeMs = row.average_waiting_time_ms || 0;
+
+    const recentAttempts = rateResult.rows[0]?.recent_attempts || 0;
+    // 5 minutes = 300 seconds; rate in deliveries per second
+    const queueProcessingRate = Math.round((recentAttempts / 300) * 100) / 100;
+
+    return {
+      totalQueued: totalDeliveries,
+      totalDeliveries,
+      pendingCount,
+      pendingDeliveries: pendingCount,
+      inFlightCount,
+      currentlyProcessing: inFlightCount,
+      scheduledCount,
+      scheduledDeliveries: scheduledCount,
+      retryingCount,
+      deadLetterCount,
+      failedDeliveries: deadLetterCount,
+      succeededCount,
+      succeededDeliveries: succeededCount,
+      failedCount,
+      queueBacklog,
+      activeQueueLoad,
+      queueProcessingRate,
+      averageWaitingTimeMs,
+      oldestPendingAgeSeconds,
+      timestamp: new Date().toISOString(),
+    };
+  } catch (error) {
+    logger.error('Failed to get queue metrics', { tenantId, error: error.message });
+    throw error;
+  }
+}
+
 export default {
   getOverview,
   getTimeSeries,
   getStatusDistribution,
+  getQueueMetrics,
 };

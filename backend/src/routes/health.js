@@ -39,8 +39,14 @@ router.get('/', async (req, res, next) => {
     const workerTelemetry = typeof getWorkerStatus === 'function' ? getWorkerStatus() : null;
     const isWorkerRunning = Boolean(workerTelemetry?.isRunning);
 
-    // If dispatcher is running and DB is up, worker is healthy
-    const workerHealthStatus = isWorkerRunning && dbStatus === 'up' ? 'up' : isWorkerRunning ? 'degraded' : 'down';
+    // If dispatcher is running without being stale and DB is up, worker is healthy
+    const isWorkerStale = Boolean(workerTelemetry?.isStale);
+    const workerHealthStatus =
+      isWorkerRunning && dbStatus === 'up' && !isWorkerStale
+        ? 'up'
+        : isWorkerRunning
+          ? 'degraded'
+          : 'down';
 
     res.json({
       status: 'up',
@@ -54,6 +60,10 @@ router.get('/', async (req, res, next) => {
           activeWorkers: isWorkerRunning ? (workerTelemetry?.activeWorkers ?? null) : 0,
           currentlyProcessing: Math.max(inFlightCount, workerTelemetry?.currentlyProcessing ?? 0),
           lastHeartbeat: workerTelemetry?.lastHeartbeat ?? null,
+          uptimeSeconds: workerTelemetry?.uptimeSeconds ?? 0,
+          successfulJobs: workerTelemetry?.successfulJobs ?? 0,
+          failedJobs: workerTelemetry?.failedJobs ?? 0,
+          isStale: isWorkerStale,
         },
         redis: redisCheck,
       },

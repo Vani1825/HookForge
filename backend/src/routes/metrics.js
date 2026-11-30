@@ -192,4 +192,31 @@ router.get('/endpoints', apiKeyAuth, async (req, res, next) => {
   }
 });
 
+/**
+ * GET /metrics/workers
+ * Real-time worker pool health, heartbeat, active concurrency, and processing telemetry.
+ */
+router.get('/workers', apiKeyAuth, (req, res, next) => {
+  try {
+    const workerHealth = metricsService.getWorkerHealth();
+    res.status(200).json(workerHealth);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * GET /metrics/queue
+ * Tenant-isolated delivery queue backlog, waiting time, and processing rate metrics.
+ */
+router.get('/queue', apiKeyAuth, async (req, res, next) => {
+  try {
+    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
+    const queueMetrics = await metricsService.getQueueMetrics(tenantId);
+    res.status(200).json(queueMetrics);
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

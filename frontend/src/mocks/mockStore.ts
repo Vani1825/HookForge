@@ -23,6 +23,8 @@ import type {
   ResendDeliveryOptions,
   ResendDeliveryResult,
   RedisMonitoringOverview,
+  WorkerHealth,
+  QueueMetrics,
 } from '../types'
 import { createPaginatedList, type PaginatedList, type DeliveryQueryParams } from '../api/deliveries'
 import type { EventQueryParams } from '../api/events'
@@ -1229,6 +1231,69 @@ class MockStore {
       activeEndpoints,
       totalEndpoints: this.endpoints.length,
       openCircuits,
+    }
+  }
+
+  getWorkerHealth(): WorkerHealth {
+    return {
+      status: 'healthy',
+      isRunning: true,
+      activeWorkers: 50,
+      currentlyProcessing: this.deliveries.filter((d) => d.state === 'IN_FLIGHT').length,
+      lastHeartbeat: new Date().toISOString(),
+      uptimeSeconds: 7200,
+      uptimeMs: 7200000,
+      concurrencyLimit: 50,
+      availableSlots: 50 - this.deliveries.filter((d) => d.state === 'IN_FLIGHT').length,
+      totalProcessed: this.deliveries.filter((d) => d.state === 'SUCCEEDED' || d.state === 'DEAD').length,
+      successfulJobs: this.deliveries.filter((d) => d.state === 'SUCCEEDED').length,
+      failedJobs: this.deliveries.filter((d) => d.state === 'DEAD').length,
+      isStale: false,
+    }
+  }
+
+  getQueueMetrics(filter?: MetricsQueryParams): QueueMetrics {
+    const m = this.getOverviewMetrics(filter)
+    const pendingCount = m.pendingCount ?? m.pendingDeliveries ?? 0
+    const inFlightCount = m.inFlightCount ?? m.currentlyProcessing ?? 0
+    const retryingCount = m.retryingCount ?? 0
+    const deadLetterCount = m.deadLetterCount ?? m.failedDeliveries ?? 0
+    const succeededCount = m.succeededDeliveries ?? 0
+    const failedCount = m.failedDeliveries ?? 0
+    const queueBacklog = m.queueBacklog ?? (pendingCount + retryingCount)
+    const currentlyProcessing = m.currentlyProcessing ?? inFlightCount
+    const totalDeliveries = m.totalDeliveries ?? 0
+
+    return {
+      totalQueued: totalDeliveries,
+      totalDeliveries,
+      pendingCount,
+      pendingDeliveries: pendingCount,
+      inFlightCount,
+      currentlyProcessing,
+      scheduledCount: 0,
+      scheduledDeliveries: 0,
+      retryingCount,
+      deadLetterCount,
+      failedDeliveries: deadLetterCount,
+      succeededCount,
+      succeededDeliveries: succeededCount,
+      failedCount,
+      queueBacklog,
+      activeQueueLoad: queueBacklog + inFlightCount,
+      queueProcessingRate: 2.4,
+      averageWaitingTimeMs: 45,
+      oldestPendingAgeSeconds: pendingCount > 0 ? 12 : 0,
+      workerActivity: {
+        status: 'healthy',
+        activeWorkers: 50,
+        currentlyProcessing,
+        availableSlots: Math.max(0, 50 - currentlyProcessing),
+        lastHeartbeat: new Date().toISOString(),
+        concurrencyLimit: 50,
+        uptimeSeconds: 7200,
+      },
+      timestamp: new Date().toISOString(),
     }
   }
 

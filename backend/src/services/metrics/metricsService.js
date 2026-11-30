@@ -5,6 +5,7 @@
  */
 
 import metricsRepository from '../../repositories/jdbc/metricsRepository.js';
+import dispatcher from '../delivery/dispatcher.js';
 
 /**
  * Get overview metrics for a tenant with optional date filtering.
@@ -45,8 +46,56 @@ export async function getStatusDistribution(tenantId, filters) {
     : metricsRepository.getStatusDistribution(tenantId);
 }
 
+/**
+ * Get real-time worker health, heartbeat, active concurrency, and processing telemetry.
+ *
+ * @returns {Object} Genuine worker health telemetry
+ */
+export function getWorkerHealth() {
+  if (typeof dispatcher?.getWorkerHealth === 'function') {
+    return dispatcher.getWorkerHealth();
+  }
+  if (typeof dispatcher?.getWorkerStatus === 'function') {
+    return dispatcher.getWorkerStatus();
+  }
+  return {
+    status: 'stopped',
+    isRunning: false,
+    activeWorkers: 0,
+    currentlyProcessing: 0,
+    availableSlots: 0,
+    lastHeartbeat: null,
+  };
+}
+
+/**
+ * Get tenant-isolated queue backlog, waiting time, and processing rate metrics.
+ *
+ * @param {string|null} [tenantId] - Optional tenant UUID
+ * @returns {Promise<Object>} Queue metrics
+ */
+export async function getQueueMetrics(tenantId) {
+  const repoMetrics = await metricsRepository.getQueueMetrics(tenantId);
+  const workerStatus = typeof dispatcher?.getWorkerStatus === 'function' ? dispatcher.getWorkerStatus() : {};
+
+  return {
+    ...repoMetrics,
+    workerActivity: {
+      status: workerStatus.status || (workerStatus.isRunning ? 'healthy' : 'stopped'),
+      activeWorkers: workerStatus.activeWorkers ?? 0,
+      currentlyProcessing: workerStatus.currentlyProcessing ?? 0,
+      availableSlots: workerStatus.availableSlots ?? 0,
+      lastHeartbeat: workerStatus.lastHeartbeat ?? null,
+      concurrencyLimit: workerStatus.concurrencyLimit ?? 50,
+      uptimeSeconds: workerStatus.uptimeSeconds ?? 0,
+    },
+  };
+}
+
 export default {
   getOverview,
   getTimeSeries,
   getStatusDistribution,
+  getWorkerHealth,
+  getQueueMetrics,
 };

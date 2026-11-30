@@ -14,6 +14,8 @@ vi.mock('../../src/services/metrics/metricsService.js', () => ({
     getOverview: vi.fn(),
     getTimeSeries: vi.fn(),
     getStatusDistribution: vi.fn(),
+    getWorkerHealth: vi.fn(),
+    getQueueMetrics: vi.fn(),
   },
 }));
 
@@ -239,6 +241,100 @@ describe('Metrics Routes', () => {
         .expect(200);
 
       expect(response.body).toEqual(mockEndpoints);
+    });
+  });
+
+  describe('GET /metrics/workers', () => {
+    it('should return real-time worker health, uptime, and active slots', async () => {
+      const mockWorkerHealth = {
+        status: 'healthy',
+        isRunning: true,
+        isStale: false,
+        uptimeSeconds: 300,
+        uptimeMs: 300000,
+        startedAt: '2026-11-30T10:00:00.000Z',
+        lastHeartbeat: '2026-11-30T10:05:00.000Z',
+        heartbeatAgeMs: 150,
+        concurrencyLimit: 50,
+        activeWorkers: 50,
+        currentlyProcessing: 2,
+        availableSlots: 48,
+        totalProcessed: 45,
+        successfulJobs: 43,
+        failedJobs: 2,
+        staleWorkersCount: 0,
+        staleWorkers: [],
+      };
+      metricsService.getWorkerHealth.mockReturnValue(mockWorkerHealth);
+
+      const response = await request(app)
+        .get('/metrics/workers')
+        .expect(200);
+
+      expect(response.body).toEqual(mockWorkerHealth);
+      expect(metricsService.getWorkerHealth).toHaveBeenCalled();
+    });
+
+    it('should handle service errors gracefully', async () => {
+      metricsService.getWorkerHealth.mockImplementation(() => {
+        throw new Error('Worker telemetry failed');
+      });
+
+      await request(app)
+        .get('/metrics/workers')
+        .expect(500);
+    });
+  });
+
+  describe('GET /metrics/queue', () => {
+    it('should return tenant-scoped queue backlog, waiting time, and processing rate', async () => {
+      const mockQueueMetrics = {
+        totalQueued: 25,
+        totalDeliveries: 25,
+        pendingCount: 10,
+        pendingDeliveries: 10,
+        inFlightCount: 3,
+        currentlyProcessing: 3,
+        scheduledCount: 2,
+        scheduledDeliveries: 2,
+        retryingCount: 4,
+        deadLetterCount: 1,
+        failedDeliveries: 1,
+        succeededCount: 7,
+        succeededDeliveries: 7,
+        failedCount: 1,
+        queueBacklog: 14,
+        activeQueueLoad: 17,
+        queueProcessingRate: 1.8,
+        averageWaitingTimeMs: 125,
+        oldestPendingAgeSeconds: 42,
+        workerActivity: {
+          status: 'healthy',
+          activeWorkers: 50,
+          currentlyProcessing: 3,
+          availableSlots: 47,
+          lastHeartbeat: '2026-11-30T10:05:00.000Z',
+          concurrencyLimit: 50,
+          uptimeSeconds: 300,
+        },
+        timestamp: '2026-11-30T10:05:00.000Z',
+      };
+      metricsService.getQueueMetrics.mockResolvedValue(mockQueueMetrics);
+
+      const response = await request(app)
+        .get('/metrics/queue')
+        .expect(200);
+
+      expect(response.body).toEqual(mockQueueMetrics);
+      expect(metricsService.getQueueMetrics).toHaveBeenCalledWith(mockTenantId);
+    });
+
+    it('should propagate repository / database errors as 500', async () => {
+      metricsService.getQueueMetrics.mockRejectedValue(new Error('Database connection failed'));
+
+      await request(app)
+        .get('/metrics/queue')
+        .expect(500);
     });
   });
 });
