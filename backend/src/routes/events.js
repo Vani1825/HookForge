@@ -7,6 +7,7 @@
 import express from 'express';
 import { header, param, query, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
 import eventIngestService from '../services/ingest/eventIngestService.js';
 import eventRepository from '../repositories/jdbc/eventRepository.js';
 import deliveryService from '../services/delivery/deliveryService.js';
@@ -20,6 +21,8 @@ const router = express.Router();
 router.post(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.EVENTS_WRITE),
   [
     header('Idempotency-Key')
       .notEmpty()
@@ -93,6 +96,8 @@ router.post(
  */
 router.get(
   '/:id/deliveries',
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid event ID'),
   async (req, res, next) => {
     try {
@@ -145,6 +150,8 @@ router.get(
 router.get(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     query('page')
       .optional()
@@ -301,6 +308,8 @@ router.get(
 router.get(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid event ID'),
   async (req, res, next) => {
     try {

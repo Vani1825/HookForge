@@ -15,6 +15,7 @@ import { deliveryState } from '../../domain/deliveryState.js';
 import config from '../../config/index.js';
 import clock from '../../utils/clock.js';
 import logger from '../../utils/logger.js';
+import { recordDeliveryOutcome, recordDeliveryAttempt } from '../../metrics/deliveryMetrics.js';
 
 export const LEASE_DURATION_MS = config?.dispatcher?.leaseMarginMs ?? 30000;
 export const POLL_INTERVAL_MS = config?.dispatcher?.pollIntervalMs ?? 1000;
@@ -171,14 +172,34 @@ export async function processDelivery(delivery, endpoint) {
     await handleOutcome(delivery, attempt.outcome, attempt, endpoint);
 
     totalProcessed++;
-    if (attempt?.outcome?.value === 'SUCCESS' || attempt?.outcome === 'SUCCESS') {
+    const outcomeStr = attempt?.outcome?.value || attempt?.outcome || 'unknown';
+    if (outcomeStr === 'SUCCESS') {
       successfulJobs++;
+      // ── Prometheus: record successful delivery attempt ─────────────────────
+      recordDeliveryAttempt({
+        statusCode: attempt.statusCode,
+        outcome: 'SUCCESS',
+        latencyMs: attempt.latencyMs ?? 0,
+      });
+      recordDeliveryOutcome('SUCCESS');
     } else {
       failedJobs++;
+      // ── Prometheus: record failed / retrying delivery attempt ──────────────
+      recordDeliveryAttempt({
+        statusCode: attempt.statusCode,
+        outcome: outcomeStr,
+        latencyMs: attempt.latencyMs ?? 0,
+      });
+      // Only record terminal DEAD outcome (not mid-retry RETRY state)
+      if (outcomeStr === 'DEAD' || outcomeStr === 'ENDPOINT_GONE') {
+        recordDeliveryOutcome('DEAD');
+      }
     }
   } catch (error) {
     totalProcessed++;
     failedJobs++;
+    // ── Prometheus: record hard-error attempt (no HTTP response) ──────────────
+    recordDeliveryAttempt({ statusCode: null, outcome: 'error', latencyMs: 0 });
     logger.error('Error processing delivery', {
       deliveryId: delivery.id,
       endpointId: endpoint.id,

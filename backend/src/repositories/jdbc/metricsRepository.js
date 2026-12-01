@@ -410,7 +410,7 @@ export async function getQueueMetrics(tenantId = null) {
           ROUND(AVG(
             CASE
               WHEN d.state IN ('PENDING', 'RETRYING') THEN EXTRACT(EPOCH FROM (NOW() - d.created_at)) * 1000
-              WHEN d.last_attempt_at IS NOT NULL THEN EXTRACT(EPOCH FROM (d.last_attempt_at - d.created_at)) * 1000
+              WHEN d.updated_at IS NOT NULL THEN EXTRACT(EPOCH FROM (d.updated_at - d.created_at)) * 1000
               ELSE NULL
             END
           ))::int,
@@ -424,7 +424,7 @@ export async function getQueueMetrics(tenantId = null) {
     // Recent throughput rate query (attempts over past 5 minutes)
     const rateConditions = [...conditions];
     const rateParams = [...params];
-    rateConditions.push(`da.created_at >= NOW() - INTERVAL '5 minutes'`);
+    rateConditions.push(`da.started_at >= NOW() - INTERVAL '5 minutes'`);
     const rateWhere = `WHERE ${rateConditions.join(' AND ')}`;
 
     const rateQuery = `

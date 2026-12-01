@@ -51,6 +51,17 @@ export function createEndpoint(data = {}) {
       data.secretVersion !== undefined
         ? data.secretVersion
         : (data.secret_version !== undefined ? data.secret_version : null),
+    previousSecret: data.previousSecret ?? null,
+    previousSecretCiphertext: data.previousSecretCiphertext ?? data.previous_secret_ciphertext ?? null,
+    previousSecretIv: data.previousSecretIv ?? data.previous_secret_iv ?? null,
+    previousSecretTag: data.previousSecretTag ?? data.previous_secret_tag ?? null,
+    previousSecretVersion:
+      data.previousSecretVersion !== undefined
+        ? data.previousSecretVersion
+        : (data.previous_secret_version !== undefined ? data.previous_secret_version : null),
+    previousSecretExpiresAt:
+      data.previousSecretExpiresAt ?? data.previous_secret_expires_at ?? null,
+    secretRotatedAt: data.secretRotatedAt ?? data.secret_rotated_at ?? null,
     active: data.active !== undefined ? data.active : true,
     rateLimitRps: data.rateLimitRps !== undefined ? data.rateLimitRps : 10,
     nextSeq: data.nextSeq !== undefined ? data.nextSeq : 1,
@@ -111,6 +122,10 @@ export function toResponseDTO(endpoint) {
     },
     createdAt: endpoint.createdAt,
     created_at: endpoint.createdAt,
+    secretRotatedAt: endpoint.secretRotatedAt || null,
+    secret_rotated_at: endpoint.secretRotatedAt || null,
+    previousSecretExpiresAt: endpoint.previousSecretExpiresAt || null,
+    previous_secret_expires_at: endpoint.previousSecretExpiresAt || null,
   };
 }
 

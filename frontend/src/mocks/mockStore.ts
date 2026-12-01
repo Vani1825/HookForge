@@ -26,6 +26,12 @@ import type {
   WorkerHealth,
   QueueMetrics,
 } from '../types'
+import type {
+  WorkspaceMember,
+  AuditLogItem,
+  SecurityAlertItem,
+  SecuritySummary,
+} from '../types/auth'
 import { createPaginatedList, type PaginatedList, type DeliveryQueryParams } from '../api/deliveries'
 import type { EventQueryParams } from '../api/events'
 import type { MetricsQueryParams } from '../api/metrics'
@@ -47,6 +53,106 @@ class MockStore {
   private deliveries: Delivery[] = [...INITIAL_MOCK_DELIVERIES]
   private attempts: Record<string, DeliveryAttempt[]> = { ...INITIAL_MOCK_ATTEMPTS }
   private templates: WebhookTemplate[] = [...INITIAL_MOCK_TEMPLATES]
+  private members: WorkspaceMember[] = [
+    {
+      id: 'wm-1',
+      userId: 'usr-1',
+      tenantId: MOCK_TENANT.id,
+      role: 'OWNER',
+      fullName: 'Tanvi Singla',
+      email: 'tanvi@hookforge.dev',
+      joinedAt: new Date(Date.now() - 30 * 86400000).toISOString(),
+      userStatus: 'ACTIVE',
+    },
+    {
+      id: 'wm-2',
+      userId: 'usr-2',
+      tenantId: MOCK_TENANT.id,
+      role: 'ADMIN',
+      fullName: 'Mannat Arora',
+      email: 'mannat@hookforge.dev',
+      joinedAt: new Date(Date.now() - 14 * 86400000).toISOString(),
+      userStatus: 'ACTIVE',
+    },
+    {
+      id: 'wm-3',
+      userId: 'usr-3',
+      tenantId: MOCK_TENANT.id,
+      role: 'DEVELOPER',
+      fullName: 'Vani Gupta',
+      email: 'vani@hookforge.dev',
+      joinedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+      userStatus: 'ACTIVE',
+    },
+  ]
+  private auditLogs: AuditLogItem[] = [
+    {
+      id: 'audit-1',
+      tenant_id: MOCK_TENANT.id,
+      actor_email: 'tanvi@hookforge.dev',
+      actor_type: 'USER',
+      action: 'API_KEY_CREATED',
+      resource_type: 'API_KEY',
+      resource_id: 'key-1',
+      status: 'SUCCESS',
+      details: { name: 'Production Webhook Key', keyPrefix: 'whkey_prod' },
+      ip_address: '192.168.1.10',
+      created_at: new Date(Date.now() - 3600000).toISOString(),
+    },
+    {
+      id: 'audit-2',
+      tenant_id: MOCK_TENANT.id,
+      actor_email: 'mannat@hookforge.dev',
+      actor_type: 'USER',
+      action: 'ENDPOINT_CREATED',
+      resource_type: 'ENDPOINT',
+      resource_id: 'ep-payment',
+      status: 'SUCCESS',
+      details: { url: 'https://api.partner.com/webhooks', rateLimitRps: 50 },
+      ip_address: '192.168.1.15',
+      created_at: new Date(Date.now() - 7200000).toISOString(),
+    },
+    {
+      id: 'audit-3',
+      tenant_id: MOCK_TENANT.id,
+      actor_email: 'unknown@attacker.com',
+      actor_type: 'USER',
+      action: 'AUTH_LOGIN_FAILED',
+      resource_type: 'SESSION',
+      status: 'FAILURE',
+      details: { reason: 'Invalid password' },
+      ip_address: '203.0.113.42',
+      created_at: new Date(Date.now() - 10800000).toISOString(),
+    },
+  ]
+  private securityAlerts: SecurityAlertItem[] = [
+    {
+      id: 'alert-1',
+      tenant_id: MOCK_TENANT.id,
+      alert_type: 'BRUTE_FORCE_LOGIN',
+      severity: 'HIGH',
+      title: 'Repeated Failed Login Attempts Detected',
+      description: 'Detected 5 failed login attempts in the last 5 minutes from IP 203.0.113.42.',
+      status: 'ACTIVE',
+      occurrence_count: 5,
+      metadata: { ip: '203.0.113.42', attempts: 5 },
+      created_at: new Date(Date.now() - 1800000).toISOString(),
+      updated_at: new Date(Date.now() - 1800000).toISOString(),
+    },
+    {
+      id: 'alert-2',
+      tenant_id: MOCK_TENANT.id,
+      alert_type: 'UNAUTHORIZED_ACCESS_SPIKE',
+      severity: 'MEDIUM',
+      title: 'Unauthorized Access Spike Detected',
+      description: 'Client at IP 198.51.100.8 has accumulated 5 unauthorized access denials (HTTP 403).',
+      status: 'ACTIVE',
+      occurrence_count: 5,
+      metadata: { ip: '198.51.100.8', path: '/endpoints' },
+      created_at: new Date(Date.now() - 7200000).toISOString(),
+      updated_at: new Date(Date.now() - 7200000).toISOString(),
+    },
+  ]
 
   // --- Endpoints ---
   getEndpoints(): Endpoint[] {
@@ -1806,6 +1912,145 @@ class MockStore {
         latencyMs: 2,
       },
     }
+  }
+
+  // --- Members & RBAC Simulation ---
+  getMembers(): WorkspaceMember[] {
+    return [...this.members]
+  }
+
+  inviteMember(email: string, role: 'OWNER' | 'ADMIN' | 'DEVELOPER' | 'MEMBER' | 'VIEWER' = 'DEVELOPER'): WorkspaceMember {
+    const newMember: WorkspaceMember = {
+      id: `wm-${Date.now()}`,
+      userId: `usr-${Date.now()}`,
+      tenantId: MOCK_TENANT.id,
+      role,
+      fullName: email.split('@')[0],
+      email,
+      joinedAt: new Date().toISOString(),
+      userStatus: 'ACTIVE',
+    }
+    this.members.push(newMember)
+    this.addAuditLog({
+      action: 'MEMBER_INVITED',
+      resource_type: 'MEMBERSHIP',
+      resource_id: newMember.id,
+      details: { email, role },
+    })
+    return newMember
+  }
+
+  updateMemberRole(userId: string, role: 'OWNER' | 'ADMIN' | 'DEVELOPER' | 'MEMBER' | 'VIEWER'): WorkspaceMember {
+    const member = this.members.find((m) => m.userId === userId || m.id === userId)
+    if (!member) throw new Error('Member not found')
+    member.role = role
+    this.addAuditLog({
+      action: 'MEMBER_ROLE_UPDATED',
+      resource_type: 'MEMBERSHIP',
+      resource_id: member.id,
+      details: { role },
+    })
+    return { ...member }
+  }
+
+  removeMember(userId: string): boolean {
+    const idx = this.members.findIndex((m) => m.userId === userId || m.id === userId)
+    if (idx === -1) return false
+    const removed = this.members.splice(idx, 1)[0]
+    this.addAuditLog({
+      action: 'MEMBER_REMOVED',
+      resource_type: 'MEMBERSHIP',
+      resource_id: removed.id,
+      details: { email: removed.email },
+    })
+    return true
+  }
+
+  // --- Audit Logs Simulation ---
+  getAuditLogs(params: Record<string, any> = {}): { items: AuditLogItem[]; total: number } {
+    let filtered = [...this.auditLogs]
+    if (params.action) {
+      filtered = filtered.filter((l) => l.action.toLowerCase().includes(String(params.action).toLowerCase()))
+    }
+    if (params.status) {
+      filtered = filtered.filter((l) => l.status === params.status)
+    }
+    const limit = parseInt(params.limit, 10) || 50
+    const offset = parseInt(params.offset, 10) || 0
+    return {
+      items: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+    }
+  }
+
+  addAuditLog(entry: Partial<AuditLogItem>): AuditLogItem {
+    const log: AuditLogItem = {
+      id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      tenant_id: MOCK_TENANT.id,
+      actor_email: 'demo@hookforge.dev',
+      actor_type: 'USER',
+      action: entry.action || 'ACTION_EXECUTED',
+      resource_type: entry.resource_type || 'SYSTEM',
+      resource_id: entry.resource_id || null,
+      status: entry.status || 'SUCCESS',
+      details: entry.details || null,
+      ip_address: '127.0.0.1',
+      created_at: new Date().toISOString(),
+      ...entry,
+    }
+    this.auditLogs.unshift(log)
+    return log
+  }
+
+  // --- Security Alerts Simulation ---
+  getSecurityAlerts(params: Record<string, any> = {}): { items: SecurityAlertItem[]; total: number } {
+    let filtered = [...this.securityAlerts]
+    if (params.status) {
+      filtered = filtered.filter((a) => a.status === params.status)
+    }
+    if (params.severity) {
+      filtered = filtered.filter((a) => a.severity === params.severity)
+    }
+    const limit = parseInt(params.limit, 10) || 50
+    const offset = parseInt(params.offset, 10) || 0
+    return {
+      items: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+    }
+  }
+
+  getSecuritySummary(): SecuritySummary {
+    const active = this.securityAlerts.filter((a) => a.status === 'ACTIVE')
+    return {
+      total_active: active.length,
+      critical_count: active.filter((a) => a.severity === 'CRITICAL').length,
+      high_count: active.filter((a) => a.severity === 'HIGH').length,
+      medium_count: active.filter((a) => a.severity === 'MEDIUM').length,
+      low_count: active.filter((a) => a.severity === 'LOW').length,
+    }
+  }
+
+  acknowledgeSecurityAlert(id: string): SecurityAlertItem {
+    const alert = this.securityAlerts.find((a) => a.id === id)
+    if (!alert) throw new Error('Alert not found')
+    alert.status = 'ACKNOWLEDGED'
+    alert.updated_at = new Date().toISOString()
+    return { ...alert }
+  }
+
+  resolveSecurityAlert(id: string): SecurityAlertItem {
+    const alert = this.securityAlerts.find((a) => a.id === id)
+    if (!alert) throw new Error('Alert not found')
+    alert.status = 'RESOLVED'
+    alert.resolved_at = new Date().toISOString()
+    alert.updated_at = new Date().toISOString()
+    this.addAuditLog({
+      action: 'SECURITY_ALERT_RESOLVED',
+      resource_type: 'SECURITY_ALERT',
+      resource_id: id,
+      details: { alertType: alert.alert_type, title: alert.title },
+    })
+    return { ...alert }
   }
 }
 

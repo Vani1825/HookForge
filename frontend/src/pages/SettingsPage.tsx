@@ -12,6 +12,13 @@ import {
   Check,
   Building,
   User as UserIcon,
+  Shield,
+  Users,
+  Activity,
+  Trash2,
+  RotateCw,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
@@ -21,8 +28,15 @@ import { ConfirmationDialog } from '../components/ui/ConfirmationDialog'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/AuthContext'
 import { MOCK_TENANT } from '../mocks/mockData'
+import { mockStore } from '../mocks/mockStore'
 import * as authApi from '../api/auth'
-import type { ApiKeyItem } from '../types/auth'
+import type {
+  ApiKeyItem,
+  WorkspaceMember,
+  AuditLogItem,
+  SecurityAlertItem,
+  SecuritySummary,
+} from '../types/auth'
 import { formatRelativeTime } from '../utils/formatters'
 
 export const SettingsPage: React.FC = () => {
@@ -54,6 +68,29 @@ export const SettingsPage: React.FC = () => {
   const [createdKeyRaw, setCreatedKeyRaw] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [keyToRevoke, setKeyToRevoke] = useState<ApiKeyItem | null>(null)
+  const [keyToRotate, setKeyToRotate] = useState<ApiKeyItem | null>(null)
+  const [isRotatingKey, setIsRotatingKey] = useState(false)
+
+  // Team & Workspace Members (RBAC) State
+  const [members, setMembers] = useState<WorkspaceMember[]>([])
+  const [isLoadingMembers, setIsLoadingMembers] = useState(false)
+  const [inviteModalOpen, setInviteModalOpen] = useState(false)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<'ADMIN' | 'DEVELOPER' | 'VIEWER'>('DEVELOPER')
+  const [isInviting, setIsInviting] = useState(false)
+  const [memberToRemove, setMemberToRemove] = useState<WorkspaceMember | null>(null)
+
+  // Audit Logs State
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([])
+  const [isLoadingAudit, setIsLoadingAudit] = useState(false)
+  const [auditActionFilter, setAuditActionFilter] = useState('')
+  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null)
+
+  // Security Alerts & Anomaly State
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertItem[]>([])
+  const [securitySummary, setSecuritySummary] = useState<SecuritySummary | null>(null)
+  const [isLoadingAlerts, setIsLoadingAlerts] = useState(false)
+  const [triageLoadingId, setTriageLoadingId] = useState<string | null>(null)
 
   const loadApiKeys = useCallback(async () => {
     if (mode === 'demo') {
@@ -82,9 +119,80 @@ export const SettingsPage: React.FC = () => {
     }
   }, [mode])
 
+  const loadMembers = useCallback(async () => {
+    if (mode === 'demo') {
+      setMembers(mockStore.getMembers())
+      return
+    }
+
+    setIsLoadingMembers(true)
+    try {
+      const list = await authApi.fetchMembers()
+      setMembers(list)
+    } catch {
+      setMembers([])
+    } finally {
+      setIsLoadingMembers(false)
+    }
+  }, [mode])
+
+  const loadAuditLogs = useCallback(async () => {
+    if (mode === 'demo') {
+      const res = mockStore.getAuditLogs({ action: auditActionFilter || undefined })
+      setAuditLogs(res.items)
+      return
+    }
+
+    setIsLoadingAudit(true)
+    try {
+      const res = await authApi.fetchAuditLogs({ action: auditActionFilter || undefined })
+      setAuditLogs(res.items || [])
+    } catch {
+      setAuditLogs([])
+    } finally {
+      setIsLoadingAudit(false)
+    }
+  }, [mode, auditActionFilter])
+
+  const loadSecurityAlerts = useCallback(async () => {
+    if (mode === 'demo') {
+      const res = mockStore.getSecurityAlerts()
+      setSecurityAlerts(res.items)
+      setSecuritySummary(mockStore.getSecuritySummary())
+      return
+    }
+
+    setIsLoadingAlerts(true)
+    try {
+      const [alertsRes, summaryRes] = await Promise.all([
+        authApi.fetchSecurityAlerts(),
+        authApi.fetchSecuritySummary(),
+      ])
+      setSecurityAlerts(alertsRes.items || [])
+      setSecuritySummary(summaryRes)
+    } catch {
+      setSecurityAlerts([])
+      setSecuritySummary(null)
+    } finally {
+      setIsLoadingAlerts(false)
+    }
+  }, [mode])
+
   useEffect(() => {
     loadApiKeys()
   }, [loadApiKeys])
+
+  useEffect(() => {
+    loadMembers()
+  }, [loadMembers])
+
+  useEffect(() => {
+    loadAuditLogs()
+  }, [loadAuditLogs])
+
+  useEffect(() => {
+    loadSecurityAlerts()
+  }, [loadSecurityAlerts])
 
   const handleResetSettings = () => {
     const defaultUrl = 'http://localhost:8081'
@@ -205,6 +313,180 @@ export const SettingsPage: React.FC = () => {
       })
     } finally {
       setKeyToRevoke(null)
+    }
+  }
+
+  const handleRotateKey = async () => {
+    if (!keyToRotate) return
+    setIsRotatingKey(true)
+    try {
+      if (mode === 'demo') {
+        const fakeKey = `whkey_${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`
+        setCreatedKeyRaw(fakeKey)
+        setApiKeys((prev) =>
+          prev.map((k) =>
+            k.id === keyToRotate.id
+              ? {
+                  ...k,
+                  keyPrefix: fakeKey.substring(0, 12),
+                  createdAt: new Date().toISOString(),
+                  lastUsedAt: null,
+                  revokedAt: null,
+                }
+              : k
+          )
+        )
+      } else {
+        const res = await authApi.rotateApiKey(keyToRotate.id)
+        setCreatedKeyRaw(res.apiKey)
+        await loadApiKeys()
+      }
+      setNewKeyModalOpen(true)
+      addToast({
+        title: 'API Key Rotated',
+        description: `API key "${keyToRotate.name}" has been rotated with a new secret.`,
+        type: 'success',
+      })
+    } catch {
+      addToast({
+        title: 'Rotation Failed',
+        description: 'Could not rotate API key.',
+        type: 'error',
+      })
+    } finally {
+      setIsRotatingKey(false)
+      setKeyToRotate(null)
+    }
+  }
+
+  const handleInviteMember = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!inviteEmail.trim()) return
+
+    setIsInviting(true)
+    try {
+      if (mode === 'demo') {
+        mockStore.inviteMember(inviteEmail.trim(), inviteRole)
+        setMembers(mockStore.getMembers())
+      } else {
+        await authApi.inviteMember(inviteEmail.trim(), inviteRole)
+        await loadMembers()
+      }
+      addToast({
+        title: 'Member Invited',
+        description: `Invited ${inviteEmail.trim()} as ${inviteRole}.`,
+        type: 'success',
+      })
+      setInviteEmail('')
+      setInviteModalOpen(false)
+    } catch {
+      addToast({
+        title: 'Invite Failed',
+        description: 'Could not invite workspace member.',
+        type: 'error',
+      })
+    } finally {
+      setIsInviting(false)
+    }
+  }
+
+  const handleUpdateMemberRole = async (userId: string, newRole: string) => {
+    try {
+      if (mode === 'demo') {
+        mockStore.updateMemberRole(userId, newRole as any)
+        setMembers(mockStore.getMembers())
+      } else {
+        await authApi.updateMemberRole(userId, newRole)
+        await loadMembers()
+      }
+      addToast({
+        title: 'Role Updated',
+        description: `Member role changed to ${newRole}.`,
+        type: 'success',
+      })
+    } catch {
+      addToast({
+        title: 'Role Update Failed',
+        description: 'Could not update member role.',
+        type: 'error',
+      })
+    }
+  }
+
+  const handleRemoveMember = async () => {
+    if (!memberToRemove) return
+    try {
+      const targetId = memberToRemove.userId || memberToRemove.id
+      if (mode === 'demo') {
+        mockStore.removeMember(targetId)
+        setMembers(mockStore.getMembers())
+      } else {
+        await authApi.removeMember(targetId)
+        await loadMembers()
+      }
+      addToast({
+        title: 'Member Removed',
+        description: `${memberToRemove.fullName || memberToRemove.email} removed from workspace.`,
+        type: 'info',
+      })
+    } catch {
+      addToast({
+        title: 'Removal Failed',
+        description: 'Could not remove member.',
+        type: 'error',
+      })
+    } finally {
+      setMemberToRemove(null)
+    }
+  }
+
+  const handleAcknowledgeAlert = async (id: string) => {
+    setTriageLoadingId(id)
+    try {
+      if (mode === 'demo') {
+        mockStore.acknowledgeSecurityAlert(id)
+      } else {
+        await authApi.acknowledgeSecurityAlert(id)
+      }
+      await loadSecurityAlerts()
+      addToast({
+        title: 'Alert Acknowledged',
+        description: 'Security alert status updated to ACKNOWLEDGED.',
+        type: 'info',
+      })
+    } catch {
+      addToast({
+        title: 'Action Failed',
+        description: 'Could not acknowledge security alert.',
+        type: 'error',
+      })
+    } finally {
+      setTriageLoadingId(null)
+    }
+  }
+
+  const handleResolveAlert = async (id: string) => {
+    setTriageLoadingId(id)
+    try {
+      if (mode === 'demo') {
+        mockStore.resolveSecurityAlert(id)
+      } else {
+        await authApi.resolveSecurityAlert(id)
+      }
+      await loadSecurityAlerts()
+      addToast({
+        title: 'Alert Resolved',
+        description: 'Security alert marked as RESOLVED.',
+        type: 'success',
+      })
+    } catch {
+      addToast({
+        title: 'Action Failed',
+        description: 'Could not resolve security alert.',
+        type: 'error',
+      })
+    } finally {
+      setTriageLoadingId(null)
     }
   }
 
@@ -416,16 +698,383 @@ export const SettingsPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           {!isRevoked && (
+                            <div className="flex items-center justify-end gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => setKeyToRotate(keyItem)}
+                                className="text-xs text-[#5277D9] hover:text-[#3B5CB8] hover:underline cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <RotateCw className="w-3 h-3" />
+                                Rotate
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setKeyToRevoke(keyItem)}
+                                className="text-xs text-[#E76B64] hover:text-[#D9564F] hover:underline cursor-pointer"
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Workspace Members & Role-Based Access Control Card */}
+      <Card>
+        <CardHeader className="bg-[#F7F6F2] border-b border-[#E7E8EC] py-3.5 flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#5277D9]" />
+              <span>Workspace Members & Access Control</span>
+            </CardTitle>
+            <p className="text-xs text-[#64748B]">
+              Manage team members, roles (Owner, Admin, Developer, Viewer), and tenant permissions.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setInviteEmail('')
+              setInviteRole('DEVELOPER')
+              setInviteModalOpen(true)
+            }}
+            leftIcon={<Plus className="w-3.5 h-3.5" />}
+          >
+            Invite Member
+          </Button>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          {isLoadingMembers ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">Loading workspace members...</div>
+          ) : members.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">No members found in this workspace.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F7F6F2] border-b border-[#E7E8EC] text-[#64748B] font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3">Member</th>
+                    <th className="py-2.5 px-3">Role</th>
+                    <th className="py-2.5 px-3">Joined</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7E8EC]">
+                  {members.map((m) => {
+                    const isOwner = m.role === 'OWNER'
+                    return (
+                      <tr key={m.id || m.userId} className="hover:bg-[#F7F6F2]/60 transition-colors">
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-7 h-7 rounded-full bg-[#EAF0FF] text-[#5277D9] flex items-center justify-center font-bold text-xs uppercase">
+                              {(m.fullName || m.email || 'M').substring(0, 1)}
+                            </div>
+                            <div>
+                              <div className="font-semibold text-[#202938]">{m.fullName || 'Workspace Member'}</div>
+                              <div className="text-2xs text-[#64748B] font-mono">{m.email}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {isOwner ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-3xs font-semibold bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA]">
+                              OWNER
+                            </span>
+                          ) : (
+                            <select
+                              value={m.role}
+                              onChange={(e) => handleUpdateMemberRole(m.userId || m.id, e.target.value)}
+                              className="text-xs bg-white border border-[#E7E8EC] rounded-lg px-2 py-1 text-[#202938] font-medium focus:outline-none focus:border-[#5277D9]"
+                            >
+                              <option value="ADMIN">ADMIN</option>
+                              <option value="DEVELOPER">DEVELOPER</option>
+                              <option value="VIEWER">VIEWER</option>
+                            </select>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-[#64748B]">
+                          {m.joinedAt ? formatRelativeTime(m.joinedAt) : 'Recently'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {!isOwner && (
                             <button
                               type="button"
-                              onClick={() => setKeyToRevoke(keyItem)}
-                              className="text-xs text-[#E76B64] hover:text-[#D9564F] hover:underline cursor-pointer"
+                              onClick={() => setMemberToRemove(m)}
+                              className="text-xs text-[#E76B64] hover:text-[#D9564F] hover:underline cursor-pointer inline-flex items-center gap-1"
                             >
-                              Revoke
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Remove
                             </button>
                           )}
                         </td>
                       </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Security Alerts & Anomaly Detection Card */}
+      <Card>
+        <CardHeader className="bg-[#F7F6F2] border-b border-[#E7E8EC] py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Shield className="w-4 h-4 text-[#159B78]" />
+              <span>Security Alerts & Anomaly Detection</span>
+            </CardTitle>
+            <p className="text-xs text-[#64748B]">
+              Automated anomaly scoring, brute-force mitigation, revoked key tracking, and security posture.
+            </p>
+          </div>
+          {securitySummary && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full text-3xs font-semibold bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/30">
+                Critical: {securitySummary.critical_count}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-3xs font-semibold bg-[#FFF8E6] text-[#D97706] border border-[#D97706]/30">
+                High: {securitySummary.high_count}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-3xs font-semibold bg-[#FEFCE8] text-[#CA8A04] border border-[#CA8A04]/30">
+                Medium: {securitySummary.medium_count}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-3xs font-semibold bg-[#EFF6FF] text-[#2563EB] border border-[#2563EB]/30">
+                Low: {securitySummary.low_count}
+              </span>
+            </div>
+          )}
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          {isLoadingAlerts ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">Loading security alerts...</div>
+          ) : securityAlerts.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#64748B] space-y-1">
+              <div className="flex items-center justify-center gap-1.5 text-[#159B78] font-semibold">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>All Security Postures Clear</span>
+              </div>
+              <p>No active anomalies or suspicious activities detected in this workspace.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {securityAlerts.map((alert) => {
+                const isCritical = alert.severity === 'CRITICAL'
+                const isHigh = alert.severity === 'HIGH'
+                const isMedium = alert.severity === 'MEDIUM'
+                const isResolved = alert.status === 'RESOLVED'
+
+                return (
+                  <div
+                    key={alert.id}
+                    className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isResolved
+                        ? 'bg-[#F7F6F2] border-[#E7E8EC] opacity-75'
+                        : isCritical
+                        ? 'bg-[#FDF1F0] border-[#E76B64]/30'
+                        : isHigh
+                        ? 'bg-[#FFF8E6] border-[#D97706]/30'
+                        : isMedium
+                        ? 'bg-[#FEFCE8] border-[#CA8A04]/30'
+                        : 'bg-white border-[#E7E8EC]'
+                    }`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-3xs font-bold ${
+                            isCritical
+                              ? 'bg-[#E76B64] text-white'
+                              : isHigh
+                              ? 'bg-[#D97706] text-white'
+                              : isMedium
+                              ? 'bg-[#CA8A04] text-white'
+                              : 'bg-[#5277D9] text-white'
+                          }`}
+                        >
+                          {alert.severity}
+                        </span>
+                        <span className="font-semibold text-[#202938] text-sm">{alert.title}</span>
+                        {alert.occurrence_count > 1 && (
+                          <span className="px-1.5 py-0.2 rounded-full text-3xs font-bold bg-[#202938] text-white">
+                            {alert.occurrence_count}x detected
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${
+                            alert.status === 'ACTIVE'
+                              ? 'bg-[#FDF1F0] text-[#E76B64]'
+                              : alert.status === 'ACKNOWLEDGED'
+                              ? 'bg-[#FFF8E6] text-[#D97706]'
+                              : 'bg-[#E8F8F3] text-[#159B78]'
+                          }`}
+                        >
+                          {alert.status}
+                        </span>
+                      </div>
+                      <p className="text-[#64748B] leading-relaxed">{alert.description}</p>
+                      <div className="text-2xs text-[#64748B] flex items-center gap-3 pt-1">
+                        <span>First seen: {formatRelativeTime(alert.created_at)}</span>
+                        <span>Updated: {formatRelativeTime(alert.updated_at)}</span>
+                      </div>
+                    </div>
+
+                    {!isResolved && (
+                      <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                        {alert.status === 'ACTIVE' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={triageLoadingId === alert.id}
+                            onClick={() => handleAcknowledgeAlert(alert.id)}
+                            className="text-2xs py-1 px-2.5"
+                          >
+                            Acknowledge
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={triageLoadingId === alert.id}
+                          onClick={() => handleResolveAlert(alert.id)}
+                          className="text-2xs py-1 px-2.5 bg-[#159B78] hover:bg-[#118164] border-[#159B78]"
+                        >
+                          Resolve
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Workspace Audit Logs Card */}
+      <Card>
+        <CardHeader className="bg-[#F7F6F2] border-b border-[#E7E8EC] py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-[#5277D9]" />
+              <span>Workspace Audit Logs</span>
+            </CardTitle>
+            <p className="text-xs text-[#64748B]">
+              Immutable event history of endpoint modifications, delivery replays, member role changes, and key lifecycles.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-xs text-[#64748B]">Action:</label>
+            <select
+              value={auditActionFilter}
+              onChange={(e) => setAuditActionFilter(e.target.value)}
+              className="text-xs bg-white border border-[#E7E8EC] rounded-lg px-2.5 py-1 text-[#202938] font-medium focus:outline-none focus:border-[#5277D9]"
+            >
+              <option value="">All Actions</option>
+              <option value="ENDPOINT_CREATED">ENDPOINT_CREATED</option>
+              <option value="ENDPOINT_UPDATED">ENDPOINT_UPDATED</option>
+              <option value="ENDPOINT_DELETED">ENDPOINT_DELETED</option>
+              <option value="DELIVERY_REPLAY_TRIGGERED">DELIVERY_REPLAY_TRIGGERED</option>
+              <option value="API_KEY_CREATED">API_KEY_CREATED</option>
+              <option value="API_KEY_ROTATED">API_KEY_ROTATED</option>
+              <option value="API_KEY_REVOKED">API_KEY_REVOKED</option>
+              <option value="MEMBER_INVITED">MEMBER_INVITED</option>
+              <option value="MEMBER_ROLE_UPDATED">MEMBER_ROLE_UPDATED</option>
+              <option value="MEMBER_REMOVED">MEMBER_REMOVED</option>
+              <option value="SECURITY_ALERT_RESOLVED">SECURITY_ALERT_RESOLVED</option>
+            </select>
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5">
+          {isLoadingAudit ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">Loading audit logs...</div>
+          ) : auditLogs.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#64748B]">No audit events found for selected filter.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F7F6F2] border-b border-[#E7E8EC] text-[#64748B] font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3">Timestamp</th>
+                    <th className="py-2.5 px-3">Action</th>
+                    <th className="py-2.5 px-3">Actor</th>
+                    <th className="py-2.5 px-3">Resource</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7E8EC]">
+                  {auditLogs.map((log) => {
+                    const isExpanded = expandedAuditId === log.id
+                    const isSuccess = log.status === 'SUCCESS'
+
+                    return (
+                      <React.Fragment key={log.id}>
+                        <tr className="hover:bg-[#F7F6F2]/60 transition-colors">
+                          <td className="py-2.5 px-3 text-[#64748B] whitespace-nowrap">
+                            {formatRelativeTime(log.created_at)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded-full text-3xs font-semibold bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA]">
+                              {log.action}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-[#202938] font-mono text-2xs">
+                            {log.actor_email || log.actor_type || 'SYSTEM'}
+                          </td>
+                          <td className="py-2.5 px-3 text-[#64748B]">
+                            <span className="font-semibold text-[#202938]">{log.resource_type}</span>
+                            {log.resource_id && (
+                              <span className="font-mono text-2xs text-[#64748B] ml-1.5">
+                                ({log.resource_id.substring(0, 8)}...)
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${
+                                isSuccess
+                                  ? 'bg-[#E8F8F3] text-[#159B78] border border-[#159B78]/20'
+                                  : 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20'
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedAuditId(isExpanded ? null : log.id)}
+                              className="text-xs text-[#5277D9] hover:text-[#3B5CB8] hover:underline cursor-pointer inline-flex items-center gap-1"
+                            >
+                              {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                              {isExpanded ? 'Hide' : 'Inspect'}
+                            </button>
+                          </td>
+                        </tr>
+                        {isExpanded && log.details && (
+                          <tr className="bg-[#F7F6F2]/40">
+                            <td colSpan={6} className="p-3 text-2xs font-mono">
+                              <pre className="p-2.5 bg-white border border-[#E7E8EC] rounded-lg overflow-x-auto text-[#202938]">
+                                {JSON.stringify(log.details, null, 2)}
+                              </pre>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     )
                   })}
                 </tbody>
@@ -662,6 +1311,93 @@ export const SettingsPage: React.FC = () => {
         cancelText="Cancel"
         variant="danger"
       />
+
+      {/* Confirmation Dialog for Rotating Key */}
+      <ConfirmationDialog
+        isOpen={Boolean(keyToRotate)}
+        onClose={() => setKeyToRotate(null)}
+        onConfirm={handleRotateKey}
+        title="Rotate Workspace API Key?"
+        description={`Rotating the key "${keyToRotate?.name}" will immediately revoke the existing secret and generate a new key with identical permissions. Any clients using the old secret must update to the new key immediately.`}
+        confirmText={isRotatingKey ? 'Rotating...' : 'Rotate Key'}
+        cancelText="Cancel"
+        variant="warning"
+      />
+
+      {/* Confirmation Dialog for Removing Member */}
+      <ConfirmationDialog
+        isOpen={Boolean(memberToRemove)}
+        onClose={() => setMemberToRemove(null)}
+        onConfirm={handleRemoveMember}
+        title="Remove Member from Workspace?"
+        description={`Are you sure you want to remove ${memberToRemove?.fullName || memberToRemove?.email} from this workspace? They will lose access to all endpoints, deliveries, and configuration immediately.`}
+        confirmText="Remove Member"
+        cancelText="Cancel"
+        variant="danger"
+      />
+
+      {/* Invite Member Modal */}
+      {inviteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-[#E7E8EC] shadow-2xl overflow-hidden text-[#202938]">
+            <div className="p-5 border-b border-[#E7E8EC] bg-[#F7F6F2]/50 flex items-center justify-between">
+              <h3 className="font-bold text-sm text-[#202938]">Invite Team Member</h3>
+              <button
+                type="button"
+                onClick={() => setInviteModalOpen(false)}
+                className="text-[#64748B] hover:text-[#202938] text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleInviteMember} className="p-5 space-y-4 text-xs">
+              <Input
+                label="Member Email Address"
+                type="email"
+                placeholder="colleague@example.com"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                helperText="Invitation and workspace access will be assigned to this email address."
+                required
+              />
+
+              <div>
+                <label className="text-xs font-semibold text-[#202938] block mb-1.5">Workspace Role</label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as any)}
+                  className="w-full text-xs bg-white border border-[#E7E8EC] rounded-lg px-3 py-2 text-[#202938] font-medium focus:outline-none focus:border-[#5277D9]"
+                >
+                  <option value="DEVELOPER">DEVELOPER (Manage endpoints, replay webhooks, view logs)</option>
+                  <option value="ADMIN">ADMIN (Full management of keys, members, settings)</option>
+                  <option value="VIEWER">VIEWER (Read-only observation of deliveries and analytics)</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setInviteModalOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  isLoading={isInviting}
+                  disabled={!inviteEmail.trim()}
+                >
+                  Send Invitation
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Dialog for Resetting Settings to Defaults */}
       <ConfirmationDialog

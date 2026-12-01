@@ -52,7 +52,7 @@ services:
       WEBHOOK_SECRET_ENCRYPTION_KEY: ${WEBHOOK_SECRET_ENCRYPTION_KEY:-xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A=}
     command: sh -c "node scripts/migrate.js && if [ \"$$NODE_ENV\" != \"production\" ]; then node scripts/seed.js; fi && node src/server.js"
     ports:
-      - "${BACKEND_PORT:-${PORT:-8080}}:8080"
+      - "${BACKEND_PORT:-8080}:8080"
       - "8081:8080"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))\""]
@@ -61,6 +61,73 @@ services:
       retries: 10
       start_period: 5s
 
+  # ── Prometheus ───────────────────────────────────────────────────────────────
+  # Scrapes HookForge application metrics every 5 seconds via /actuator/prometheus.
+  # Accessible only on the internal Docker network; exposed on host port 9090 for
+  # the Prometheus UI and Grafana to query.
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:9090/-/healthy || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  # ── Grafana ──────────────────────────────────────────────────────────────────
+  # Pre-configured with:
+  #   • Prometheus datasource (auto-provisioned)
+  #   • HookForge overview dashboard (auto-provisioned)
+  # Default login: admin / hookforge (override via GRAFANA_ADMIN_PASSWORD)
+  grafana:
+    image: grafana/grafana:10.4.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-hookforge}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_INSTALL_PLUGINS: ""
+      # Serve Grafana on the root path
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s:%(http_port)s/"
+    volumes:
+      # Datasource and dashboard provisioning configs
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      # Dashboard JSON files loaded by the provisioner
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # Persistent Grafana state (alerts, annotations, users, etc.)
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
 volumes:
   pgdata:
   redisdata:
+  prometheus_data:
+  grafana_data:

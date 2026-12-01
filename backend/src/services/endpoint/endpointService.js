@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import endpointRepository from '../../repositories/jdbc/endpointRepository.js';
 import { toResponseDTO } from '../../domain/models/endpoint.js';
 import { validateUrl, sanitizeUrlForLogging } from '../../utils/ssrf.js';
-import { sign } from '../delivery/hmacSha256Signer.js';
+import { sign, signWithRotation } from '../delivery/hmacSha256Signer.js';
 import httpWebhookSender from '../delivery/httpWebhookSender.js';
 import { ValidationError, NotFoundError } from '../../middleware/errorHandler.js';
 import config from '../../config/index.js';
@@ -374,6 +374,95 @@ export async function remove(tenantId, endpointId) {
   return { success: true, id: endpointId, active: false };
 }
 
+const DEFAULT_SECRET_ROTATION_GRACE_SECONDS = 86400; // 24 hours
+const MAX_SECRET_ROTATION_GRACE_SECONDS = 604800; // 7 days
+
+/**
+ * Rotate the HMAC signing secret for an endpoint (tenant-scoped).
+ * Supports an optional grace period (default 24h, 0 for immediate revocation) during which
+ * webhook deliveries are dual-signed with both the new and previous signing secrets.
+ *
+ * @param {string} tenantId - Tenant UUID
+ * @param {string} endpointId - Endpoint UUID
+ * @param {Object} [options]
+ * @param {number} [options.gracePeriodSeconds=86400] - Grace period in seconds (0..604800)
+ * @param {number} [options.grace_period_seconds] - Snake-case alias for gracePeriodSeconds
+ * @returns {Promise<Object|null>} Rotation result containing the new secret (shown only once), or null if not found
+ */
+export async function rotateSecret(tenantId, endpointId, options = {}) {
+  const rawGrace = options.gracePeriodSeconds ?? options.grace_period_seconds;
+  let gracePeriodSeconds = DEFAULT_SECRET_ROTATION_GRACE_SECONDS;
+
+  if (rawGrace !== undefined && rawGrace !== null) {
+    const parsed = Number(rawGrace);
+    if (
+      !Number.isInteger(parsed) ||
+      parsed < 0 ||
+      parsed > MAX_SECRET_ROTATION_GRACE_SECONDS
+    ) {
+      throw new ValidationError(
+        `gracePeriodSeconds must be an integer between 0 and ${MAX_SECRET_ROTATION_GRACE_SECONDS}`
+      );
+    }
+    gracePeriodSeconds = parsed;
+  }
+
+  const existing = await endpointRepository.findByIdAndTenant(endpointId, tenantId);
+  if (!existing) {
+    logger.warn('Endpoint not found for secret rotation or access denied', {
+      endpointId,
+      tenantId,
+    });
+    return null;
+  }
+
+  const newSecret = generateSecret();
+  const hasGracePeriod = gracePeriodSeconds > 0;
+  const previousSecret = hasGracePeriod ? existing.secret : null;
+  const previousSecretExpiresAt = hasGracePeriod
+    ? new Date(Date.now() + gracePeriodSeconds * 1000).toISOString()
+    : null;
+
+  const updated = await endpointRepository.rotateSecret(
+    endpointId,
+    tenantId,
+    newSecret,
+    previousSecret,
+    previousSecretExpiresAt
+  );
+
+  if (!updated) {
+    return null;
+  }
+
+  await Promise.all([
+    cacheService.del(`tenant:${tenantId}:endpoint:${endpointId}`),
+    cacheService.del(`tenant:${tenantId}:endpoints:list`),
+  ]);
+
+  const rotatedAt = updated.secretRotatedAt || new Date().toISOString();
+  const expiresAt = updated.previousSecretExpiresAt || previousSecretExpiresAt;
+
+  logger.info('Endpoint signing secret rotated', {
+    endpointId,
+    tenantId,
+    gracePeriodSeconds,
+    secretRotatedAt: rotatedAt,
+  });
+
+  return {
+    id: updated.id,
+    url: updated.url,
+    secret: newSecret, // Shown only once on rotation
+    gracePeriodSeconds,
+    grace_period_seconds: gracePeriodSeconds,
+    secretRotatedAt: rotatedAt,
+    secret_rotated_at: rotatedAt,
+    previousSecretExpiresAt: expiresAt,
+    previous_secret_expires_at: expiresAt,
+  };
+}
+
 /**
  * Sensitive request headers to redact from diagnostics output summary.
  */
@@ -541,7 +630,16 @@ export async function testEndpoint(tenantId, options = {}) {
   requestHeaders['X-HookForge-Test'] = 'true';
 
   if (signingSecret) {
-    const signature = sign(signingSecret, payloadString ?? '', timestamp);
+    const activePrev =
+      !options.secret &&
+      endpoint?.previousSecret &&
+      endpoint?.previousSecretExpiresAt &&
+      new Date(endpoint.previousSecretExpiresAt).getTime() > Date.now()
+        ? endpoint.previousSecret
+        : null;
+    const signature = activePrev
+      ? signWithRotation(signingSecret, payloadString ?? '', timestamp, activePrev)
+      : sign(signingSecret, payloadString ?? '', timestamp);
     requestHeaders['X-Webhook-Signature'] = signature;
   }
 
@@ -636,5 +734,6 @@ export default {
   update,
   get,
   remove,
+  rotateSecret,
   testEndpoint,
 };

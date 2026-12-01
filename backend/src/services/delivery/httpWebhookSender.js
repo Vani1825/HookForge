@@ -30,6 +30,7 @@ const CROSS_ORIGIN_STRIPPED_HEADERS = new Set([
   'proxy-authorization',
   'cookie',
   'x-webhook-signature',
+  'x-webhook-secret',
   'x-api-key',
   'api-key',
   'x-auth-token',
@@ -548,7 +549,9 @@ export async function send(url, body, headers = {}, timeoutMs, options = {}) {
         );
       }
 
-      const rawLocation = hopResult.headers?.location;
+      const rawLocation = Array.isArray(hopResult.headers?.location)
+        ? hopResult.headers.location[0]
+        : hopResult.headers?.location;
       if (typeof rawLocation !== 'string' || !rawLocation.trim()) {
         const latencyMs = Date.now() - startTime;
         logger.warn('Webhook redirect rejected: empty Location header', {

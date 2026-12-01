@@ -9,10 +9,31 @@
 import express from 'express';
 import { body, param, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
+import { recordAuditEvent, AUDIT_ACTIONS } from '../services/security/auditService.js';
 import endpointService from '../services/endpoint/endpointService.js';
 import logger from '../utils/logger.js';
 
 const router = express.Router();
+
+/**
+ * Validate HTTP/HTTPS URL syntax without rejecting valid public IPv4/IPv6 literals.
+ * SSRF/DNS validation is enforced subsequently in endpointService / httpWebhookSender.
+ */
+function validateHttpUrlSyntax(val) {
+  if (!val || typeof val !== 'string') {
+    throw new Error('URL must be a valid HTTP or HTTPS URL');
+  }
+  try {
+    const u = new URL(val);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new Error('URL must be a valid HTTP or HTTPS URL');
+    }
+  } catch {
+    throw new Error('URL must be a valid HTTP or HTTPS URL');
+  }
+  return true;
+}
 
 /**
  * POST /endpoints
@@ -21,24 +42,15 @@ const router = express.Router();
 router.post(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     body('url')
       .custom((val, { req }) => {
         if ((req.body?.templateId || req.body?.template_id) && (val === undefined || val === null || val === '')) {
           return true;
         }
-        if (!val || typeof val !== 'string') {
-          throw new Error('URL must be a valid HTTP or HTTPS URL');
-        }
-        try {
-          const u = new URL(val);
-          if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-            throw new Error('URL must be a valid HTTP or HTTPS URL');
-          }
-        } catch {
-          throw new Error('URL must be a valid HTTP or HTTPS URL');
-        }
-        return true;
+        return validateHttpUrlSyntax(val);
       }),
     body('templateId')
       .optional()
@@ -151,6 +163,17 @@ router.post(
         tenantId,
       });
 
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_CREATED,
+        resourceType: 'ENDPOINT',
+        resourceId: endpoint.id,
+        details: { url: endpoint.url, rateLimitRps: endpoint.rateLimitRps },
+      }).catch(() => {});
+
       const circuit = endpoint.circuitState ? endpoint.circuitState.toString() : 'CLOSED';
       res.status(201).json({
         id: endpoint.id,
@@ -199,7 +222,7 @@ router.post(
  * GET /endpoints
  * List all endpoints for the authenticated tenant.
  */
-router.get('/', apiKeyAuth, async (req, res, next) => {
+router.get('/', apiKeyAuth, enforceTenantIsolation, requirePermission(PERMISSIONS.ENDPOINTS_READ), async (req, res, next) => {
   try {
     const tenantId = req[TENANT_ID_ATTRIBUTE];
 
@@ -218,6 +241,8 @@ router.get('/', apiKeyAuth, async (req, res, next) => {
 router.get(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
   ],
@@ -260,12 +285,13 @@ router.get(
 router.patch(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('active')
       .optional()
       .isBoolean()
@@ -382,6 +408,17 @@ router.patch(
         tenantId,
       });
 
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_UPDATED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+        details: { url: updated.url, active: updated.active },
+      }).catch(() => {});
+
       res.status(200).json(updated);
     } catch (error) {
       if (error.name === 'ValidationError' || error.type === 'validation_error' || error.statusCode === 400) {
@@ -403,11 +440,12 @@ router.patch(
 router.post(
   '/test',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('endpointId')
       .optional()
       .isUUID()
@@ -483,12 +521,13 @@ router.post(
 router.post(
   '/:id/test',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('method')
       .optional()
       .isString()
@@ -552,12 +591,99 @@ router.post(
 );
 
 /**
+ * POST /endpoints/:id/rotate-secret
+ * Rotate the webhook HMAC signing secret for an endpoint.
+ * Supports an optional gracePeriodSeconds window (0..604800, default 86400).
+ */
+router.post(
+  '/:id/rotate-secret',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
+  [
+    param('id').isUUID().withMessage('Invalid endpoint ID'),
+    body('gracePeriodSeconds')
+      .optional()
+      .isInt({ min: 0, max: 604800 })
+      .withMessage('gracePeriodSeconds must be an integer between 0 and 604800'),
+    body('grace_period_seconds')
+      .optional()
+      .isInt({ min: 0, max: 604800 })
+      .withMessage('grace_period_seconds must be an integer between 0 and 604800'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+        });
+      }
+
+      const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
+      const { id } = req.params;
+      const gracePeriodSeconds =
+        req.body?.gracePeriodSeconds !== undefined
+          ? req.body.gracePeriodSeconds
+          : req.body?.grace_period_seconds;
+
+      const rotated = await endpointService.rotateSecret(tenantId, id, {
+        gracePeriodSeconds,
+      });
+
+      if (!rotated) {
+        return res.status(404).json({
+          error: 'Not Found',
+          message: 'Endpoint not found',
+        });
+      }
+
+      logger.info('Endpoint signing secret rotated via API', {
+        endpointId: id,
+        tenantId,
+      });
+
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_SECRET_ROTATED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+        details: { gracePeriodSeconds },
+        status: 'SUCCESS',
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => {});
+
+      res.status(200).json(rotated);
+    } catch (error) {
+      if (
+        error.name === 'ValidationError' ||
+        error.type === 'validation_error' ||
+        error.statusCode === 400
+      ) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: error.message,
+        });
+      }
+      next(error);
+    }
+  }
+);
+
+/**
  * DELETE /endpoints/:id
  * Delete or deactivate an endpoint for the authenticated tenant.
  */
 router.delete(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_DELETE),
   param('id').isUUID().withMessage('Invalid endpoint ID'),
   async (req, res, next) => {
     try {
@@ -584,6 +710,16 @@ router.delete(
         endpointId: id,
         tenantId,
       });
+
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_DELETED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+      }).catch(() => {});
 
       res.status(200).json({ success: true, id, message: 'Endpoint removed' });
     } catch (error) {

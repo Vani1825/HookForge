@@ -15,8 +15,11 @@ import { TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
 import deliveryService from '../services/delivery/deliveryService.js';
 import { deliveryState } from '../domain/deliveryState.js';
 import { IllegalStateTransitionError } from '../domain/errors/illegalStateTransitionError.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
+import { recordAuditEvent, AUDIT_ACTIONS } from '../services/security/auditService.js';
 
 const router = express.Router();
+router.use(enforceTenantIsolation);
 
 function formatDeliveryPayload(d) {
   return {
@@ -184,6 +187,24 @@ async function handleBulkReplay(req, res, next) {
 
     const result = await deliveryService.bulkReplayDeliveries(deliveryIds, tenantId);
 
+    recordAuditEvent({
+      tenantId,
+      actorId: req.user?.id,
+      actorEmail: req.user?.email,
+      actorType: req.user ? 'USER' : 'API_KEY',
+      action: AUDIT_ACTIONS.DELIVERY_REPLAY_TRIGGERED,
+      resourceType: 'DELIVERY_BULK',
+      resourceId: null,
+      details: {
+        total: result.total,
+        successfulCount: result.successfulCount,
+        deliveryIds,
+      },
+      status: 'SUCCESS',
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+
     res.status(200).json({
       success: true,
       message: 'Bulk replay completed',
@@ -248,14 +269,14 @@ async function handleCancel(req, res, next) {
 // -------------------------------------------------------------
 // POST /deliveries/schedule & POST /deliveries/scheduled
 // -------------------------------------------------------------
-router.post('/schedule', scheduleValidators, handleSchedule);
-router.post('/scheduled', scheduleValidators, handleSchedule);
+router.post('/schedule', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), scheduleValidators, handleSchedule);
+router.post('/scheduled', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), scheduleValidators, handleSchedule);
 
 // -------------------------------------------------------------
 // POST /deliveries/bulk-replay & POST /deliveries/replay
 // -------------------------------------------------------------
-router.post('/bulk-replay', bulkReplayValidators, handleBulkReplay);
-router.post('/replay', bulkReplayValidators, handleBulkReplay);
+router.post('/bulk-replay', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), bulkReplayValidators, handleBulkReplay);
+router.post('/replay', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), bulkReplayValidators, handleBulkReplay);
 
 // -------------------------------------------------------------
 // GET /deliveries/scheduled
@@ -945,6 +966,7 @@ router.delete('/:id', param('id').isUUID().withMessage('Invalid delivery ID'), h
  */
 router.post(
   '/:id/replay',
+  requirePermission(PERMISSIONS.DELIVERIES_REPLAY),
   param('id').isUUID().withMessage('Invalid delivery ID'),
   async (req, res, next) => {
     try {
@@ -958,6 +980,19 @@ router.post(
 
       const delivery = await deliveryService.replayDelivery(deliveryId, tenantId);
       const deliveryPayload = formatDeliveryPayload(delivery);
+
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.DELIVERY_REPLAY_TRIGGERED,
+        resourceType: 'DELIVERY',
+        resourceId: deliveryId,
+        status: 'SUCCESS',
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
 
       res.json({
         success: true,
@@ -990,6 +1025,7 @@ router.post(
  */
 router.post(
   '/:id/resend',
+  requirePermission(PERMISSIONS.DELIVERIES_REPLAY),
   [
     param('id').isUUID().withMessage('Invalid delivery ID'),
     body('immediate')
