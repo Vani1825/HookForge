@@ -3,11 +3,11 @@
  * Immutable POJO representing a tenant.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
 export function createTenant(data = {}) {
   return Object.freeze({
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     name: data.name,
   });
 }

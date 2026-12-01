@@ -1,12 +1,13 @@
 /**
  * Configuration loader for HookForge.
- * All tunables live here with defaults from the reference implementation.
+ * Centralizes environment loading and Zod schema validation.
  * Environment variables override defaults.
  */
 
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { z } from 'zod';
 import { parseAndValidateKey } from '../utils/secretEncryption.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -266,6 +267,106 @@ function buildDatabaseUrl({ user, password, host, port, database }) {
   return `postgresql://${encodedUser}:${encodedPass}@${host}:${port}/${encodedDb}`;
 }
 
+function validateUrlProtocol(rawUrl, allowedProtocols, varName) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl).trim());
+  } catch {
+    throw new Error(`${varName} must be a valid URL`);
+  }
+  if (!allowedProtocols.includes(parsed.protocol)) {
+    throw new Error(`${varName} must use one of: ${allowedProtocols.join(', ')}`);
+  }
+  return parsed;
+}
+
+/**
+ * Centralized Zod schema for normalized runtime configuration invariants.
+ * Never embeds or echoes secret values in error messages.
+ */
+const configSchema = z.object({
+  port: z.number().int().min(1).max(65535),
+  host: z.string().trim().min(1),
+  nodeEnv: z.enum(['development', 'test', 'production', 'staging']),
+  database: z.object({
+    url: z.string(),
+    user: z.string(),
+    password: z.string(),
+    host: z.string(),
+    port: z.number().int().min(1).max(65535),
+    database: z.string(),
+    poolMax: z.number().int().positive().safe(),
+    ssl: z.union([z.literal(false), z.object({ rejectUnauthorized: z.boolean() })]),
+  }),
+  retry: z
+    .object({
+      maxAttempts: z.number().int().min(1).safe(),
+      baseDelayMs: z.number().finite().min(0),
+      maxDelayMs: z.number().finite().min(0),
+    })
+    .refine((r) => r.maxDelayMs >= r.baseDelayMs, {
+      message: 'RETRY_MAX_DELAY must be greater than or equal to RETRY_BASE_DELAY',
+    }),
+  dispatcher: z.object({
+    pollIntervalMs: z.number().finite().positive(),
+    batchSize: z.number().int().min(1).safe(),
+    workerConcurrency: z.number().int().min(1).safe(),
+    leaseMarginMs: z.number().finite().positive(),
+    reaperIntervalMs: z.number().finite().positive(),
+  }),
+  circuit: z.object({
+    failureThreshold: z.number().int().min(1).safe(),
+    openDurationMs: z.number().finite().positive(),
+  }),
+  http: z.object({
+    connectTimeoutMs: z.number().int().positive().safe(),
+    readTimeoutMs: z.number().int().positive().safe(),
+    maxResponseBytes: z.number().int().positive().safe(),
+  }),
+  ingest: z.object({
+    maxPayloadBytes: z.number().int().positive().safe(),
+  }),
+  backpressure: z.object({
+    enabled: z.boolean(),
+    maxPendingSystem: z.number().int().positive().safe(),
+    maxPendingTenant: z.number().int().positive().safe(),
+    retryAfterSeconds: z.number().int().positive().safe(),
+    cacheTtlMs: z.number().int().positive().safe(),
+  }),
+  ssrf: z.object({
+    allowLocal: z.boolean(),
+    enforceDns: z.boolean(),
+  }),
+  cors: z.object({
+    allowedOrigins: z.array(z.string()),
+  }),
+  actuator: z.object({
+    token: z.string().nullable(),
+    allowPublic: z.boolean(),
+  }),
+  authCache: z.object({
+    enabled: z.boolean(),
+    ttlMs: z.number().int().positive().safe(),
+    maxEntries: z.number().int().positive().safe(),
+  }),
+  redis: z.object({
+    enabled: z.boolean(),
+    url: z.string().nullable(),
+    host: z.string().trim().min(1),
+    port: z.number().int().min(1).max(65535),
+    password: z.string().nullable(),
+    db: z.number().int().min(0).safe(),
+    keyPrefix: z.string(),
+    connectTimeoutMs: z.number().int().positive().safe(),
+    commandTimeoutMs: z.number().int().positive().safe(),
+    cacheTtlSeconds: z.object({
+      endpoint: z.number().int().positive().safe(),
+      endpointsList: z.number().int().positive().safe(),
+      analyticsOverview: z.number().int().positive().safe(),
+    }),
+  }),
+});
+
 function validateEncryptionKey(rawKey, nodeEnv) {
   const hasKey = rawKey !== undefined && rawKey !== null && String(rawKey).trim() !== '';
 
@@ -297,29 +398,27 @@ function validateEncryptionKey(rawKey, nodeEnv) {
 }
 
 function validateDatabaseConfig(dbCfg, env, nodeEnv) {
-  if (nodeEnv !== 'production') {
+  if (env.DATABASE_URL && String(env.DATABASE_URL).trim() !== '') {
+    const parsed = validateUrlProtocol(
+      env.DATABASE_URL,
+      ['postgres:', 'postgresql:'],
+      'DATABASE_URL'
+    );
+    if (nodeEnv === 'production') {
+      if (!parsed.username || !parsed.password) {
+        throw new Error('DATABASE_URL must include username and password in production');
+      }
+      const decodedPass = decodeURIComponent(parsed.password);
+      if (WEAK_PASSWORDS.has(decodedPass.toLowerCase())) {
+        throw new Error(
+          'DATABASE_URL password must not use a weak or default value in production'
+        );
+      }
+    }
     return;
   }
 
-  if (env.DATABASE_URL && String(env.DATABASE_URL).trim() !== '') {
-    let parsed;
-    try {
-      parsed = new URL(String(env.DATABASE_URL).trim());
-    } catch {
-      throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL in production');
-    }
-    if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
-      throw new Error('DATABASE_URL must use postgres:// or postgresql:// protocol');
-    }
-    if (!parsed.username || !parsed.password) {
-      throw new Error('DATABASE_URL must include username and password in production');
-    }
-    const decodedPass = decodeURIComponent(parsed.password);
-    if (WEAK_PASSWORDS.has(decodedPass.toLowerCase())) {
-      throw new Error(
-        'DATABASE_URL password must not use a weak or default value in production'
-      );
-    }
+  if (nodeEnv !== 'production') {
     return;
   }
 
@@ -342,18 +441,18 @@ function validateDatabaseConfig(dbCfg, env, nodeEnv) {
 }
 
 function validateRedisConfig(redisCfg, env, nodeEnv) {
+  if (redisCfg.url) {
+    validateUrlProtocol(redisCfg.url, ['redis:', 'rediss:'], 'REDIS_URL');
+  }
+
   if (nodeEnv !== 'production' || !redisCfg.enabled) {
     return;
   }
 
   let effectivePassword = redisCfg.password;
   if (!effectivePassword && redisCfg.url) {
-    try {
-      const parsed = new URL(redisCfg.url);
-      effectivePassword = parsed.password ? decodeURIComponent(parsed.password) : null;
-    } catch {
-      throw new Error('REDIS_URL must be a valid Redis connection URL in production');
-    }
+    const parsed = validateUrlProtocol(redisCfg.url, ['redis:', 'rediss:'], 'REDIS_URL');
+    effectivePassword = parsed.password ? decodeURIComponent(parsed.password) : null;
   }
 
   if (!effectivePassword || String(effectivePassword).trim() === '') {
@@ -367,31 +466,17 @@ function validateRedisConfig(redisCfg, env, nodeEnv) {
 }
 
 /**
- * Validate a loaded configuration object against invariants and environment policy.
+ * Validate a loaded configuration object against Zod schema, invariants, and environment policy.
  */
 export function validateConfig(cfg, env = process.env) {
-  if (cfg.retry.maxAttempts < 1) {
-    throw new Error('RETRY_MAX_ATTEMPTS must be at least 1');
+  const schemaResult = configSchema.safeParse(cfg);
+  if (!schemaResult.success) {
+    const details = schemaResult.error.issues
+      .map((issue) => `${issue.path.join('.') || 'config'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Configuration validation failed: ${details}`);
   }
-  if (cfg.retry.maxDelayMs < cfg.retry.baseDelayMs) {
-    throw new Error('RETRY_MAX_DELAY must be greater than or equal to RETRY_BASE_DELAY');
-  }
-  if (cfg.dispatcher.batchSize < 1) {
-    throw new Error('DISPATCHER_BATCH_SIZE must be at least 1');
-  }
-  if (cfg.dispatcher.workerConcurrency < 1) {
-    throw new Error('DISPATCHER_WORKER_CONCURRENCY must be at least 1');
-  }
-  if (cfg.circuit.failureThreshold < 1) {
-    throw new Error('CIRCUIT_FAILURE_THRESHOLD must be at least 1');
-  }
-  if (
-    !Number.isInteger(cfg.ingest.maxPayloadBytes) ||
-    cfg.ingest.maxPayloadBytes <= 0 ||
-    !Number.isSafeInteger(cfg.ingest.maxPayloadBytes)
-  ) {
-    throw new Error('INGEST_MAX_PAYLOAD_BYTES must be a positive safe integer');
-  }
+
   for (const [name, rlCfg] of Object.entries(cfg.rateLimit)) {
     if (!Number.isInteger(rlCfg.limit) || rlCfg.limit <= 0 || !Number.isSafeInteger(rlCfg.limit)) {
       throw new Error(`RATE_LIMIT_${name.toUpperCase()}_LIMIT must be a positive safe integer`);
@@ -406,40 +491,11 @@ export function validateConfig(cfg, env = process.env) {
       );
     }
   }
-  if (
-    !Number.isInteger(cfg.http.connectTimeoutMs) ||
-    cfg.http.connectTimeoutMs <= 0 ||
-    !Number.isSafeInteger(cfg.http.connectTimeoutMs)
-  ) {
-    throw new Error('HTTP_CONNECT_TIMEOUT must be a positive safe integer');
-  }
-  if (
-    !Number.isInteger(cfg.http.readTimeoutMs) ||
-    cfg.http.readTimeoutMs <= 0 ||
-    !Number.isSafeInteger(cfg.http.readTimeoutMs)
-  ) {
-    throw new Error('HTTP_READ_TIMEOUT must be a positive safe integer');
-  }
-  if (
-    !Number.isInteger(cfg.http.maxResponseBytes) ||
-    cfg.http.maxResponseBytes <= 0 ||
-    !Number.isSafeInteger(cfg.http.maxResponseBytes)
-  ) {
-    throw new Error('HTTP_RESPONSE_MAX_BYTES must be a positive safe integer');
-  }
-  if (
-    !Number.isInteger(cfg.authCache.ttlMs) ||
-    cfg.authCache.ttlMs <= 0 ||
-    !Number.isSafeInteger(cfg.authCache.ttlMs)
-  ) {
-    throw new Error('AUTH_CACHE_TTL_MS must be a positive safe integer');
-  }
-  if (
-    !Number.isInteger(cfg.authCache.maxEntries) ||
-    cfg.authCache.maxEntries <= 0 ||
-    !Number.isSafeInteger(cfg.authCache.maxEntries)
-  ) {
-    throw new Error('AUTH_CACHE_MAX_ENTRIES must be a positive safe integer');
+
+  for (const origin of cfg.cors.allowedOrigins) {
+    if (origin !== '*') {
+      validateUrlProtocol(origin, ['http:', 'https:'], 'ALLOWED_ORIGINS');
+    }
   }
 
   if (cfg.nodeEnv === 'production') {
@@ -503,7 +559,7 @@ export function loadConfig(env = process.env) {
   const cfg = {
     // Server
     port: parsePort(env.PORT, 8080, 'PORT'),
-    host: env.HOST || '0.0.0.0',
+    host: (env.HOST && String(env.HOST).trim()) || '0.0.0.0',
     nodeEnv,
 
     // Database
@@ -721,8 +777,8 @@ export function loadConfig(env = process.env) {
     // Redis Caching and Distributed Rate Limiting configuration
     redis: {
       enabled: redisEnabled,
-      url: env.REDIS_URL || null,
-      host: env.REDIS_HOST || 'localhost',
+      url: env.REDIS_URL ? String(env.REDIS_URL).trim() : null,
+      host: (env.REDIS_HOST && String(env.REDIS_HOST).trim()) || 'localhost',
       port: parsePort(env.REDIS_PORT, 6379, 'REDIS_PORT'),
       password: env.REDIS_PASSWORD || null,
       db: parseNonNegativeSafeInt(env.REDIS_DB, 0, 'REDIS_DB'),
@@ -731,6 +787,11 @@ export function loadConfig(env = process.env) {
         env.REDIS_CONNECT_TIMEOUT_MS,
         3000,
         'REDIS_CONNECT_TIMEOUT_MS'
+      ),
+      commandTimeoutMs: parsePositiveSafeInt(
+        env.REDIS_COMMAND_TIMEOUT_MS,
+        3000,
+        'REDIS_COMMAND_TIMEOUT_MS'
       ),
       cacheTtlSeconds: {
         endpoint: parsePositiveSafeInt(

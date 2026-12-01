@@ -17,7 +17,7 @@ import { tryAcquire } from '../resilience/tokenBucketRateLimiter.js';
 import clock from '../../utils/clock.js';
 import config from '../../config/index.js';
 import { transaction } from '../../config/database.js';
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 import { deliveryState } from '../../domain/deliveryState.js';
 import { IllegalStateTransitionError } from '../../domain/errors/illegalStateTransitionError.js';
 import logger from '../../utils/logger.js';
@@ -582,7 +582,7 @@ export async function scheduleDelivery(tenantId, options = {}) {
       }
 
       const payloadJson = JSON.stringify(payload);
-      const key = idempotencyKey || `sched_${uuidv4()}`;
+      const key = idempotencyKey || `sched_${crypto.randomUUID()}`;
 
       let event = await eventRepository.insert(tenantId, payloadJson, key, client);
       if (!event) {

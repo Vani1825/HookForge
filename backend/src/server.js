@@ -12,15 +12,16 @@ import logger from './utils/logger.js';
 import { testConnection, closePool } from './config/database.js';
 import { initRedis, closeRedis } from './config/redis.js';
 import { start as startDispatcher, stop as stopDispatcher } from './services/delivery/dispatcher.js';
+import { sanitizeErrorMessage } from './utils/redaction.js';
 
 let server;
 let handlersRegistered = false;
 
 async function startServer() {
   try {
-    // Test database connection
+    // Test database connection with bounded startup retries
     logger.info('Testing database connection...');
-    await testConnection();
+    await testConnection({ maxAttempts: 5, retryDelayMs: 1500 });
 
     // Start HTTP server and wait until port is listening
     await new Promise((resolve, reject) => {
@@ -56,19 +57,25 @@ async function startServer() {
 
       // Handle uncaught exceptions
       process.on('uncaughtException', (err) => {
-        logger.error('Uncaught exception', { error: err.message, stack: err.stack });
+        logger.error('Uncaught exception', {
+          error: sanitizeErrorMessage(err?.message) || 'Uncaught exception',
+        });
         process.exit(1);
       });
 
       // Handle unhandled promise rejections
       process.on('unhandledRejection', (reason) => {
         const message = reason instanceof Error ? reason.message : String(reason);
-        logger.error('Unhandled rejection', { error: message });
+        logger.error('Unhandled rejection', {
+          error: sanitizeErrorMessage(message) || 'Unhandled rejection',
+        });
         process.exit(1);
       });
     }
   } catch (error) {
-    logger.error('Failed to start server', { error: error.message, stack: error.stack });
+    logger.error('Failed to start server', {
+      error: sanitizeErrorMessage(error?.message) || 'Server startup failed',
+    });
     process.exit(1);
   }
 }

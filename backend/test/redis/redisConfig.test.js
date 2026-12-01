@@ -51,6 +51,21 @@ describe('Redis Configuration & Lifecycle', () => {
       expect(sanitized.url).toContain('[REDACTED]@[REDACTED]');
       expect(sanitized.url).not.toContain('myPassword123');
     });
+
+    it('redacts password-only redis URLs and error messages without leaking secrets', async () => {
+      const { sanitizeRedisErrorMessage } = await import('../../src/config/redis.js');
+      const opts = { url: 'redis://:secretOnlyPass@redis.prod:6379/0' };
+      const sanitized = sanitizeRedisOptions(opts);
+      expect(sanitized.url).not.toContain('secretOnlyPass');
+
+      const safeErr = sanitizeRedisErrorMessage(
+        'Failed connecting to rediss://:secretOnlyPass@redis.prod:6379 with password=topSecret'
+      );
+      expect(safeErr).not.toContain('secretOnlyPass');
+      expect(safeErr).not.toContain('topSecret');
+      expect(safeErr).toContain('rediss://[REDACTED]@');
+      expect(safeErr).toContain('password=[REDACTED]');
+    });
   });
 
   describe('isRedisHealthy', () => {

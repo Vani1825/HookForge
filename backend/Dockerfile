@@ -17,6 +17,7 @@ COPY --from=build --chown=node:node /app/migrations ./migrations
 COPY --from=build --chown=node:node /app/scripts/migrate.js ./scripts/migrate.js
 COPY --from=build --chown=node:node /app/scripts/migrate-secrets.js ./scripts/migrate-secrets.js
 COPY --from=build --chown=node:node /app/scripts/seed.js ./scripts/seed.js
+COPY --from=build --chown=node:node /app/scripts/validate-config.js ./scripts/validate-config.js
 COPY --chown=node:node package*.json ./
 USER node
 EXPOSE 8080

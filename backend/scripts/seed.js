@@ -38,9 +38,10 @@ export async function initDevTenant(options = {}) {
 
   const pool = options.pool || new Pool(buildPoolConfig(config.database));
 
-  const client = await pool.connect();
+  let client = null;
 
   try {
+    client = await pool.connect();
     const tenantName = process.env.DEV_TENANT_NAME || options.tenantName || 'Default Dev Tenant';
 
     // 5 & 6. Check if development tenant already exists (prevents duplicate and prevents overwrite)
@@ -121,7 +122,9 @@ export async function initDevTenant(options = {}) {
       apiKey: rawApiKey,
     };
   } finally {
-    client.release();
+    if (client) {
+      client.release();
+    }
     if (!options.pool) {
       await pool.end();
     }

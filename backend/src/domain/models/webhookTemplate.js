@@ -3,7 +3,7 @@
  * Immutable POJO representing a reusable webhook template.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
 export const SENSITIVE_HEADER_PATTERNS = Object.freeze([
   /^authorization$/i,
@@ -96,7 +96,7 @@ export function createWebhookTemplate(data = {}) {
   }
 
   const template = {
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     tenantId: isSystem ? null : (data.tenantId ?? data.tenant_id ?? null),
     name: data.name,
     description: data.description || null,

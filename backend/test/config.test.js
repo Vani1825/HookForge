@@ -246,4 +246,17 @@ describe('Strict Configuration Parsers & Production Validation', () => {
       })
     ).toThrow(/Invalid encryption key/);
   });
+
+  it('validates REDIS_URL protocol, ALLOWED_ORIGINS URL format, and REDIS_COMMAND_TIMEOUT_MS', () => {
+    expect(() =>
+      loadConfig(validProductionEnv({ REDIS_URL: 'http://redis.internal:6379' }))
+    ).toThrow(/REDIS_URL/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ ALLOWED_ORIGINS: 'not-a-url' }))
+    ).toThrow(/ALLOWED_ORIGINS/);
+
+    const cfg = loadConfig(validProductionEnv({ REDIS_COMMAND_TIMEOUT_MS: '4500' }));
+    expect(cfg.redis.commandTimeoutMs).toBe(4500);
+  });
 });

@@ -3,7 +3,7 @@
  * Immutable POJO representing an endpoint.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 import { circuitState } from '../circuitState.js';
 
 export const RETRY_STRATEGY = Object.freeze({
@@ -40,7 +40,7 @@ export function createEndpoint(data = {}) {
       : (data.retry_backoff_multiplier !== undefined ? Number(data.retry_backoff_multiplier) : 2.0);
 
   const endpoint = {
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     tenantId: data.tenantId,
     url: data.url,
     secret: data.secret,

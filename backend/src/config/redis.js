@@ -1,6 +1,6 @@
 /**
  * Redis client connection and lifecycle management.
- * Provides resilient connection handling, exponential reconnect backoff,
+ * Provides resilient connection handling, bounded reconnect backoff,
  * safe error logging (credentials never leaked), and graceful shutdown.
  */
 
@@ -10,6 +10,21 @@ import logger from '../utils/logger.js';
 
 let redisClient = null;
 let isExplicitlyClosed = false;
+
+/**
+ * Redact Redis credentials from error strings or connection URLs.
+ */
+export function sanitizeRedisErrorMessage(rawMessage) {
+  if (!rawMessage || typeof rawMessage !== 'string') {
+    return 'Unknown Redis error';
+  }
+  return rawMessage
+    .replace(/password=[^\s]+/gi, 'password=[REDACTED]')
+    .replace(/rediss?:\/\/[^@]*@/gi, (match) => {
+      const scheme = match.toLowerCase().startsWith('rediss://') ? 'rediss://' : 'redis://';
+      return `${scheme}[REDACTED]@`;
+    });
+}
 
 /**
  * Build sanitized Redis options without credentials for safe logging.
@@ -23,14 +38,14 @@ export function sanitizeRedisOptions(opts = {}) {
     sanitized.password = '[REDACTED]';
   }
   if (sanitized.url) {
-    sanitized.url = sanitized.url.replace(/:\/\/[^:]+:[^@]+@/, '://[REDACTED]@[REDACTED]');
+    sanitized.url = sanitized.url.replace(/:\/\/[^@]*@/, '://[REDACTED]@[REDACTED]');
   }
   return sanitized;
 }
 
 /**
  * Custom retry strategy for Redis connection failures.
- * Implements exponential backoff with a cap and maximum retry attempts.
+ * Implements bounded linear/stepped backoff with a cap and maximum retry attempts.
  *
  * @param {number} times - Number of retry attempts so far
  * @returns {number|null} Reconnect delay in ms or null to stop retrying
@@ -41,7 +56,7 @@ export function calculateRetryDelay(times) {
     logger.warn('Redis reconnection stopped: maximum retry attempts exceeded', { attempts: times });
     return null; // Stop reconnecting
   }
-  // Exponential backoff capped at 3000ms
+  // Bounded backoff capped at 3000ms
   const delay = Math.min(times * 150, 3000);
   return delay;
 }
@@ -59,6 +74,7 @@ export function createRedisClient(overrides = {}) {
     lazyConnect: true,
     enableOfflineQueue: false, // Fail fast rather than queuing unbounded commands when offline
     connectTimeout: redisConfig.connectTimeoutMs || 3000,
+    commandTimeout: redisConfig.commandTimeoutMs || 3000,
     maxRetriesPerRequest: 1, // Don't hang indefinitely on disconnected requests
     retryStrategy: calculateRetryDelay,
     keyPrefix: redisConfig.keyPrefix || 'hookforge:',
@@ -93,8 +109,7 @@ export function createRedisClient(overrides = {}) {
 
   client.on('error', (err) => {
     // Avoid crashing the application; log warning with sanitized error
-    const safeMsg = (err?.message || 'Unknown Redis error').replace(/password=[^\s]+/gi, 'password=[REDACTED]');
-    logger.warn('Redis connection error', { error: safeMsg });
+    logger.warn('Redis connection error', { error: sanitizeRedisErrorMessage(err?.message) });
   });
 
   client.on('close', () => {
@@ -152,7 +167,7 @@ export async function initRedis() {
     return true;
   } catch (error) {
     logger.warn('Redis initialization failed; falling back to in-memory mode', {
-      error: error.message,
+      error: sanitizeRedisErrorMessage(error?.message),
     });
     return false;
   }
@@ -193,7 +208,7 @@ export async function isRedisHealthy() {
     return {
       status: 'down',
       latencyMs: Date.now() - start,
-      error: err?.message || 'Redis health probe failed',
+      error: sanitizeRedisErrorMessage(err?.message || 'Redis health probe failed'),
     };
   }
 }
@@ -205,14 +220,19 @@ export async function closeRedis() {
   isExplicitlyClosed = true;
   if (redisClient) {
     try {
-      if (typeof redisClient.quit === 'function' && (redisClient.status === 'ready' || redisClient.status === 'connecting')) {
+      if (
+        typeof redisClient.quit === 'function' &&
+        (redisClient.status === 'ready' || redisClient.status === 'connecting')
+      ) {
         await redisClient.quit();
       } else if (typeof redisClient.disconnect === 'function') {
         redisClient.disconnect();
       }
       logger.info('Redis connection closed cleanly');
     } catch (err) {
-      logger.warn('Error during Redis client shutdown', { error: err?.message });
+      logger.warn('Error during Redis client shutdown', {
+        error: sanitizeRedisErrorMessage(err?.message),
+      });
       if (typeof redisClient?.disconnect === 'function') {
         redisClient.disconnect();
       }
@@ -240,5 +260,6 @@ export default {
   createRedisClient,
   calculateRetryDelay,
   sanitizeRedisOptions,
+  sanitizeRedisErrorMessage,
   setRedisClientForTesting,
 };

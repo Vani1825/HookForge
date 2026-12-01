@@ -9,6 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../src/config/index.js';
 import { buildPoolConfig } from '../src/config/database.js';
+import { sanitizeErrorMessage } from '../src/utils/redaction.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -17,8 +18,9 @@ const { Pool } = pg;
 const pool = new Pool(buildPoolConfig(config.database));
 
 async function runMigrations() {
-  const client = await pool.connect();
+  let client = null;
   try {
+    client = await pool.connect();
     console.log('Running database migrations...');
 
     // Ensure migration tracking table exists
@@ -87,10 +89,15 @@ async function runMigrations() {
 
     console.log('All migrations completed successfully');
   } catch (error) {
-    console.error('Migration failed:', error.message);
-    process.exit(1);
+    console.error(
+      'Migration failed:',
+      sanitizeErrorMessage(error?.message) || 'Unknown migration error'
+    );
+    process.exitCode = 1;
   } finally {
-    client.release();
+    if (client) {
+      client.release();
+    }
     await pool.end();
   }
 }
