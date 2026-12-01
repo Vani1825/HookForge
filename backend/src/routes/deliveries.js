@@ -283,6 +283,7 @@ router.post('/replay', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), bulkRep
 // -------------------------------------------------------------
 router.get(
   '/scheduled',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     query('page')
       .optional()
@@ -401,6 +402,7 @@ router.get(
 // -------------------------------------------------------------
 router.get(
   '/scheduled/:id',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid delivery ID'),
   async (req, res, next) => {
     try {
@@ -433,8 +435,8 @@ router.get(
 // -------------------------------------------------------------
 // POST /deliveries/scheduled/:id/cancel & DELETE /deliveries/scheduled/:id
 // -------------------------------------------------------------
-router.post('/scheduled/:id/cancel', param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
-router.delete('/scheduled/:id', param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
+router.post('/scheduled/:id/cancel', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
+router.delete('/scheduled/:id', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
 
 /**
  * GET /deliveries
@@ -442,6 +444,7 @@ router.delete('/scheduled/:id', param('id').isUUID().withMessage('Invalid delive
  */
 router.get(
   '/',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     query('state')
       .optional()
@@ -835,6 +838,7 @@ router.post('/', scheduleValidators, handleSchedule);
  */
 router.get(
   '/:id',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid delivery ID'),
   async (req, res, next) => {
     try {
@@ -877,6 +881,7 @@ router.get(
  */
 router.get(
   '/:id/attempts',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid delivery ID'),
   async (req, res, next) => {
     try {
@@ -916,6 +921,7 @@ router.get(
  */
 router.get(
   '/:id/logs',
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid delivery ID'),
   async (req, res, next) => {
     try {
@@ -957,8 +963,8 @@ router.get(
  * POST /deliveries/:id/cancel & DELETE /deliveries/:id
  * Cancel a scheduled delivery (tenant-scoped).
  */
-router.post('/:id/cancel', param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
-router.delete('/:id', param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
+router.post('/:id/cancel', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
+router.delete('/:id', requirePermission(PERMISSIONS.DELIVERIES_REPLAY), param('id').isUUID().withMessage('Invalid delivery ID'), handleCancel);
 
 /**
  * POST /deliveries/:id/replay

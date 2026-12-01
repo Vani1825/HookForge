@@ -72,9 +72,10 @@ export async function optionalSessionAuth(req, res, next) {
       let targetWorkspace = workspaces[0];
       if (requestedTenantId) {
         const match = workspaces.find((w) => w.id === requestedTenantId);
-        if (match) {
-          targetWorkspace = match;
+        if (!match) {
+          return next(new ForbiddenError('Access to the requested workspace is unauthorized'));
         }
+        targetWorkspace = match;
       }
       req.tenantId = targetWorkspace.id;
       req[TENANT_ID_ATTRIBUTE] = targetWorkspace.id;

@@ -64,10 +64,11 @@ app.use('/actuator', actuatorRouter);
 // JSON body parser with configured maximum payload size limit
 const jsonParser = express.json({ limit: config.ingest.maxPayloadBytes });
 
-// SaaS Authentication and Account Lifecycle Routes
-app.use('/auth', jsonParser, authRouter);
-app.use('/api/v1/auth', jsonParser, authRouter);
-app.use('/api/auth', jsonParser, authRouter);
+// SaaS Authentication and Account Lifecycle Routes (protected by pre-body IP failed-auth limiter)
+const authLifecycleChain = [authRateLimiter(), jsonParser];
+app.use('/auth', authLifecycleChain, authRouter);
+app.use('/api/v1/auth', authLifecycleChain, authRouter);
+app.use('/api/auth', authLifecycleChain, authRouter);
 
 // API routes with rate limiting, JSON body parsing, session or API key authentication:
 // Execution order:

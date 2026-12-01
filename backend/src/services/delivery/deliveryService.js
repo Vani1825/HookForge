@@ -8,7 +8,11 @@ import endpointRepository from '../../repositories/jdbc/endpointRepository.js';
 import eventRepository from '../../repositories/jdbc/eventRepository.js';
 import attemptExecutor from './attemptExecutor.js';
 import { handleOutcome } from './outcomeHandler.js';
-import { shouldAttempt } from '../resilience/thresholdCircuitBreaker.js';
+import * as circuitBreakerNs from '../resilience/thresholdCircuitBreaker.js';
+import {
+  claimRecoveryProbeIfNeeded,
+  releaseRecoveryProbeSafely,
+} from '../resilience/circuitContextStore.js';
 import { tryAcquire } from '../resilience/tokenBucketRateLimiter.js';
 import clock from '../../utils/clock.js';
 import config from '../../config/index.js';
@@ -907,11 +911,27 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
     throw error;
   }
 
-  try {
-    const now = clock.system.now();
+  let effectiveEndpoint = endpoint;
+  let heldProbe = false;
+  let outcomeRecorded = false;
+  const now = clock.system.now();
 
+  try {
     // Circuit breaker check
-    const canAttempt = await shouldAttempt(endpoint.id, endpoint, now);
+    let canAttempt = await circuitBreakerNs.shouldAttempt(endpoint.id, endpoint, now);
+    if (canAttempt) {
+      const probeClaim = await claimRecoveryProbeIfNeeded(
+        endpoint,
+        now,
+        config?.dispatcher?.leaseMarginMs ?? 30000,
+        endpointRepository,
+        circuitBreakerNs
+      );
+      canAttempt = probeClaim.allowed;
+      effectiveEndpoint = probeClaim.endpoint;
+      heldProbe = probeClaim.heldProbe;
+    }
+
     if (!canAttempt) {
       logger.debug('Immediate resend blocked by circuit breaker', {
         deliveryId,
@@ -933,11 +953,21 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
     }
 
     // Rate limiter check
-    const rateLimitAllowed = await tryAcquire(endpoint.id, endpoint.rateLimitRps);
+    const rateLimitAllowed = await tryAcquire(effectiveEndpoint.id, effectiveEndpoint.rateLimitRps);
     if (!rateLimitAllowed) {
+      await releaseRecoveryProbeSafely(
+        effectiveEndpoint,
+        heldProbe,
+        circuitBreakerNs,
+        endpointRepository,
+        logger,
+        new Date(now).toISOString()
+      );
+      heldProbe = false;
+
       logger.debug('Immediate resend blocked by rate limiter', {
         deliveryId,
-        endpointId: endpoint.id,
+        endpointId: effectiveEndpoint.id,
       });
       const updated = await deliveryRepository.releaseLease(
         deliveryId,
@@ -955,15 +985,18 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
     }
 
     // Execute delivery attempt with HMAC signature and bounded response capture
-    const attempt = await attemptExecutor.execute(claimedDelivery, endpoint);
+    const attempt = await attemptExecutor.execute(claimedDelivery, effectiveEndpoint);
 
     // Handle outcome and state transition
     const finalDelivery = await handleOutcome(
       claimedDelivery,
       attempt.outcome,
       attempt,
-      endpoint
+      effectiveEndpoint
     );
+    if (finalDelivery !== null) {
+      outcomeRecorded = true;
+    }
 
     logger.info('Delivery resent immediately', {
       deliveryId,
@@ -1014,6 +1047,17 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
       { requireInFlight: true }
     );
     throw execError;
+  } finally {
+    if (heldProbe && !outcomeRecorded) {
+      await releaseRecoveryProbeSafely(
+        effectiveEndpoint,
+        heldProbe,
+        circuitBreakerNs,
+        endpointRepository,
+        logger,
+        new Date(now).toISOString()
+      );
+    }
   }
 }
 

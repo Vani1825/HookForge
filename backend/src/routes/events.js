@@ -96,6 +96,7 @@ router.post(
  */
 router.get(
   '/:id/deliveries',
+  apiKeyAuth,
   enforceTenantIsolation,
   requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid event ID'),

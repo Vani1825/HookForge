@@ -230,6 +230,30 @@ const config = {
         'RATE_LIMIT_AUTH_FAIL_WINDOW_MS'
       ),
     },
+    authEndpoint: {
+      limit: parsePositiveSafeInt(
+        process.env.RATE_LIMIT_AUTH_ENDPOINT_LIMIT,
+        20,
+        'RATE_LIMIT_AUTH_ENDPOINT_LIMIT'
+      ),
+      windowMs: parsePositiveSafeInt(
+        process.env.RATE_LIMIT_AUTH_ENDPOINT_WINDOW_MS,
+        60000,
+        'RATE_LIMIT_AUTH_ENDPOINT_WINDOW_MS'
+      ),
+    },
+    authAccountFail: {
+      limit: parsePositiveSafeInt(
+        process.env.RATE_LIMIT_AUTH_ACCOUNT_FAIL_LIMIT,
+        10,
+        'RATE_LIMIT_AUTH_ACCOUNT_FAIL_LIMIT'
+      ),
+      windowMs: parsePositiveSafeInt(
+        process.env.RATE_LIMIT_AUTH_ACCOUNT_FAIL_WINDOW_MS,
+        60000,
+        'RATE_LIMIT_AUTH_ACCOUNT_FAIL_WINDOW_MS'
+      ),
+    },
     tenant: {
       limit: parsePositiveSafeInt(
         process.env.RATE_LIMIT_TENANT_LIMIT,

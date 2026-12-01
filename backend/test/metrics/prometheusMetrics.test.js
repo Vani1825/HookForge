@@ -385,31 +385,33 @@ describe('GET /metrics/prometheus endpoint security', () => {
   let app;
 
   beforeEach(async () => {
-    // Build a minimal metrics-router app to test authentication behaviour.
-    //
-    // NOTE: The existing auth.js middleware intentionally allows unauthenticated
-    // requests to /metrics/* to reach the route (falling back to default dev
-    // tenant when no API key is provided). This is by design for the existing
-    // JSON metrics endpoints. The /metrics/prometheus route re-uses apiKeyAuth
-    // which exhibits the same behaviour.  An explicit, invalid API key DOES get
-    // rejected with 401. We test that invalid credentials are blocked.
     vi.mock('../../src/repositories/jdbc/tenantRepository.js', () => ({
       default: {
-        findByApiKeyHash: vi.fn().mockResolvedValue(null), // no matching tenant
-        findFirst: vi.fn().mockResolvedValue(null),         // no dev tenant fallback
+        findByApiKeyHash: vi.fn(),
+        findFirst: vi.fn(),
       },
     }));
     vi.mock('../../src/repositories/jdbc/apiKeyRepository.js', () => ({
       default: {
-        findActiveByKeyHash: vi.fn().mockResolvedValue(null), // no rotated key either
+        findActiveByKeyHash: vi.fn(),
       },
     }));
     vi.mock('../../src/services/rateLimit/rateLimitStore.js', () => ({
       defaultRateLimitStore: {
-        get: vi.fn().mockResolvedValue({ allowed: true }),
-        consume: vi.fn().mockResolvedValue({ allowed: true }),
+        get: vi.fn(),
+        consume: vi.fn(),
       },
     }));
+
+    const tenantRepo = (await import('../../src/repositories/jdbc/tenantRepository.js')).default;
+    const apiKeyRepo = (await import('../../src/repositories/jdbc/apiKeyRepository.js')).default;
+    const { defaultRateLimitStore } = await import('../../src/services/rateLimit/rateLimitStore.js');
+
+    tenantRepo.findByApiKeyHash.mockResolvedValue(null);
+    tenantRepo.findFirst.mockResolvedValue(null);
+    apiKeyRepo.findActiveByKeyHash.mockResolvedValue(null);
+    defaultRateLimitStore.get.mockResolvedValue({ allowed: true });
+    defaultRateLimitStore.consume.mockResolvedValue({ allowed: true });
 
     app = express();
     app.use(express.json());
@@ -418,7 +420,7 @@ describe('GET /metrics/prometheus endpoint security', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
   });
 
   it('should return 401 when an invalid API key is provided to /metrics/prometheus', async () => {
@@ -429,17 +431,9 @@ describe('GET /metrics/prometheus endpoint security', () => {
     expect([401, 403]).toContain(response.status);
   });
 
-  it('should NOT expose /metrics/prometheus without authentication in production', () => {
-    // Design-level assertion: the /metrics/prometheus route is wrapped with
-    // apiKeyAuth middleware. Without a valid key the route either returns 401
-    // (rejected Bearer token) or falls through to the router which defaults to
-    // the dev tenant when no key is present at all — both behaviours are
-    // acceptable and controlled. What matters is that raw Prometheus text is
-    // never served to arbitrary unauthenticated internet traffic; that
-    // guarantee is provided by the Docker network: Prometheus scrapes
-    // /actuator/prometheus (no auth required but Docker-network-only), while
-    // /metrics/prometheus requires a valid API key from outside the network.
-    expect(true).toBe(true); // documented design assertion
+  it('should reject unauthenticated requests to /metrics/prometheus with 401', async () => {
+    const response = await request(app).get('/metrics/prometheus');
+    expect(response.status).toBe(401);
   });
 });
 

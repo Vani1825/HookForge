@@ -13,6 +13,12 @@ import {
   WORKSPACE_COOKIE_NAME,
 } from '../middleware/sessionAuth.js';
 import { requirePermission, PERMISSIONS } from '../middleware/rbac.js';
+import {
+  authRateLimiter,
+  authEndpointRateLimiter,
+  recordAuthFailure,
+  getClientIp,
+} from '../middleware/rateLimiter.js';
 import { ValidationError, ForbiddenError } from '../middleware/errorHandler.js';
 
 const router = Router();
@@ -38,6 +44,8 @@ function getCookieOptions(maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
  */
 router.post(
   '/register',
+  authRateLimiter(),
+  authEndpointRateLimiter({ namespace: 'auth_register' }),
   [
     body('fullName').trim().notEmpty().withMessage('Full name is required'),
     body('email').isEmail().normalizeEmail().withMessage('Valid email address is required'),
@@ -87,19 +95,23 @@ router.post(
  */
 router.post(
   '/login',
+  authRateLimiter({ checkAccountBody: true }),
+  authEndpointRateLimiter({ namespace: 'auth_login', limitByEmail: true }),
   [
     body('email').isEmail().normalizeEmail().withMessage('Valid email is required'),
     body('password').notEmpty().withMessage('Password is required'),
   ],
   async (req, res, next) => {
+    const clientIp = getClientIp(req);
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
+        await recordAuthFailure(clientIp, undefined, req.body?.email).catch(() => {});
         throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
       }
 
       const { email, password } = req.body;
-      const result = await authService.login({ email, password, ip: req.ip });
+      const result = await authService.login({ email, password, ip: clientIp });
 
       // Set session cookie
       res.cookie(SESSION_COOKIE_NAME, result.sessionToken, getCookieOptions());
@@ -117,6 +129,9 @@ router.post(
         sessionToken: result.sessionToken,
       });
     } catch (err) {
+      if (err?.statusCode === 401 || err?.name === 'UnauthorizedError') {
+        await recordAuthFailure(clientIp, undefined, req.body?.email).catch(() => {});
+      }
       next(err);
     }
   }
@@ -130,7 +145,7 @@ router.post('/logout', async (req, res, next) => {
   try {
     const token = extractSessionToken(req);
     if (token) {
-      await authService.logout(token, req.tenantId || req.headers['x-tenant-id']);
+      await authService.logout(token, req.tenantId || null);
     }
     res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
     res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
@@ -161,6 +176,7 @@ router.get('/me', async (req, res, next) => {
 
     const me = await authService.getMe(token, requestedTenantId);
     if (!me) {
+      await recordAuthFailure(getClientIp(req)).catch(() => {});
       res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
       res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
       return res.status(401).json({
@@ -213,6 +229,8 @@ router.post('/switch-workspace', requireSessionAuth, async (req, res, next) => {
  */
 router.post(
   '/password-reset/request',
+  authRateLimiter({ checkAccountBody: true }),
+  authEndpointRateLimiter({ namespace: 'auth_pw_reset_req', limitByEmail: true }),
   [body('email').isEmail().normalizeEmail().withMessage('Valid email is required')],
   async (req, res, next) => {
     try {
@@ -234,14 +252,18 @@ router.post(
  */
 router.post(
   '/password-reset/confirm',
+  authRateLimiter(),
+  authEndpointRateLimiter({ namespace: 'auth_pw_reset_confirm' }),
   [
     body('token').notEmpty().withMessage('Reset token is required'),
     body('newPassword').isLength({ min: 8 }).withMessage('New password must be at least 8 characters long'),
   ],
   async (req, res, next) => {
+    const clientIp = getClientIp(req);
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
+        await recordAuthFailure(clientIp).catch(() => {});
         throw new ValidationError(errors.array().map((e) => e.msg).join(', '));
       }
       const { token, newPassword } = req.body;
@@ -250,6 +272,9 @@ router.post(
       res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
       res.status(200).json({ success: true, message: 'Password has been reset successfully' });
     } catch (err) {
+      if (err?.statusCode === 401 || err?.name === 'UnauthorizedError') {
+        await recordAuthFailure(clientIp).catch(() => {});
+      }
       next(err);
     }
   }
@@ -383,7 +408,7 @@ router.post(
       }
 
       const { email, role } = req.body;
-      const actor = { userId: req.user?.id, email: req.user?.email };
+      const actor = { userId: req.user?.id, email: req.user?.email, role: req.workspaceRole };
       const member = await authService.inviteMemberToTenant({
         tenantId: req.tenantId,
         email,
@@ -418,7 +443,7 @@ router.patch(
 
       const { id } = req.params;
       const { role } = req.body;
-      const actor = { userId: req.user?.id, email: req.user?.email };
+      const actor = { userId: req.user?.id, email: req.user?.email, role: req.workspaceRole };
       const updated = await authService.updateMemberRoleInTenant({
         tenantId: req.tenantId,
         memberUserId: id,
@@ -449,7 +474,7 @@ router.delete(
       }
 
       const { id } = req.params;
-      const actor = { userId: req.user?.id, email: req.user?.email };
+      const actor = { userId: req.user?.id, email: req.user?.email, role: req.workspaceRole };
       const removed = await authService.removeMemberFromTenant({
         tenantId: req.tenantId,
         memberUserId: id,

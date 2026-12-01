@@ -15,6 +15,7 @@
 import express from 'express';
 import { body, param, query, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
 import templateService from '../services/template/templateService.js';
 import logger from '../utils/logger.js';
 
@@ -181,6 +182,8 @@ const templateBodyValidators = [
 router.post(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     body('name')
       .notEmpty()
@@ -221,6 +224,8 @@ router.post(
 router.get(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     query('type')
       .optional()
@@ -254,6 +259,8 @@ router.get(
 router.get(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [param('id').isUUID().withMessage('Invalid template ID')],
   async (req, res, next) => {
     try {
@@ -283,6 +290,8 @@ router.get(
 router.patch(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid template ID'),
     ...templateBodyValidators,
@@ -320,6 +329,8 @@ router.patch(
 router.put(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid template ID'),
     ...templateBodyValidators,
@@ -352,6 +363,8 @@ router.put(
 router.delete(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_DELETE),
   [param('id').isUUID().withMessage('Invalid template ID')],
   async (req, res, next) => {
     try {
@@ -410,6 +423,13 @@ async function handleApplyTemplate(req, res, next) {
     const payload = req.method === 'GET' ? req.query : req.body;
 
     if (shouldCreate) {
+      await new Promise((resolve, reject) => {
+        requirePermission(PERMISSIONS.ENDPOINTS_WRITE)(req, res, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
       const endpoint = await templateService.createEndpointFromTemplate(
         tenantId,
         id,
@@ -428,6 +448,8 @@ async function handleApplyTemplate(req, res, next) {
 router.post(
   '/:id/apply',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [param('id').isUUID().withMessage('Invalid template ID')],
   handleApplyTemplate
 );
@@ -435,6 +457,8 @@ router.post(
 router.get(
   '/:id/apply',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [param('id').isUUID().withMessage('Invalid template ID')],
   handleApplyTemplate
 );
@@ -446,6 +470,8 @@ router.get(
 router.post(
   '/:id/create-endpoint',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [param('id').isUUID().withMessage('Invalid template ID')],
   async (req, res, next) => {
     try {

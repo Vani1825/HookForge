@@ -13,12 +13,25 @@
 import express from 'express';
 import { query, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
 import metricsService from '../services/metrics/metricsService.js';
 import analyticsService from '../services/analytics/analyticsService.js';
 import { register, updateWorkerGauges, updateQueueGauges } from '../metrics/prometheus.js';
 import logger from '../utils/logger.js';
 
 const router = express.Router();
+
+function resolveAuthenticatedTenantId(req, res) {
+  const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId || req.tenant?.id;
+  if (!tenantId || typeof tenantId !== 'string') {
+    res.status(401).json({
+      error: 'Unauthorized',
+      message: 'Authenticated tenant context is required',
+    });
+    return null;
+  }
+  return tenantId;
+}
 
 /**
  * Validation rules for date-range metrics queries.
@@ -111,7 +124,8 @@ async function handleOverview(req, res, next) {
       });
     }
 
-    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
+    const tenantId = resolveAuthenticatedTenantId(req, res);
+    if (!tenantId) return;
     const filters = extractDateFilters(req);
 
     const [overview, timeSeries, statusDistribution] = await Promise.all([
@@ -130,108 +144,167 @@ async function handleOverview(req, res, next) {
   }
 }
 
-router.get('/', apiKeyAuth, metricsQueryValidators, handleOverview);
-router.get('/overview', apiKeyAuth, metricsQueryValidators, handleOverview);
+router.get(
+  '/',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  metricsQueryValidators,
+  handleOverview
+);
+router.get(
+  '/overview',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  metricsQueryValidators,
+  handleOverview
+);
 
 /**
  * GET /metrics/timeseries
  * Time-series throughput metrics for the authenticated tenant.
  */
-router.get('/timeseries', apiKeyAuth, metricsQueryValidators, async (req, res, next) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        error: 'Validation Error',
-        message: errors.array().map((e) => e.msg).join(', '),
-        errors: errors.array(),
-      });
-    }
+router.get(
+  '/timeseries',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  metricsQueryValidators,
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+          errors: errors.array(),
+        });
+      }
 
-    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
-    const filters = extractDateFilters(req);
-    const timeSeries = await metricsService.getTimeSeries(tenantId, filters);
-    res.status(200).json(timeSeries);
-  } catch (error) {
-    next(error);
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
+      const filters = extractDateFilters(req);
+      const timeSeries = await metricsService.getTimeSeries(tenantId, filters);
+      res.status(200).json(timeSeries);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 /**
  * GET /metrics/distribution
  * Delivery status distribution for the authenticated tenant.
  */
-router.get('/distribution', apiKeyAuth, metricsQueryValidators, async (req, res, next) => {
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return res.status(400).json({
-        error: 'Validation Error',
-        message: errors.array().map((e) => e.msg).join(', '),
-        errors: errors.array(),
-      });
-    }
+router.get(
+  '/distribution',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  metricsQueryValidators,
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+          errors: errors.array(),
+        });
+      }
 
-    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
-    const filters = extractDateFilters(req);
-    const distribution = await metricsService.getStatusDistribution(tenantId, filters);
-    res.status(200).json(distribution);
-  } catch (error) {
-    next(error);
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
+      const filters = extractDateFilters(req);
+      const distribution = await metricsService.getStatusDistribution(tenantId, filters);
+      res.status(200).json(distribution);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 /**
  * GET /metrics/endpoints
  * Per-endpoint reliability breakdown.
  */
-router.get('/endpoints', apiKeyAuth, async (req, res, next) => {
-  try {
-    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
-    const endpoints = typeof analyticsService?.getEndpointBreakdown === 'function'
-      ? await analyticsService.getEndpointBreakdown(tenantId).catch(() => [])
-      : [];
-    res.status(200).json(endpoints);
-  } catch (error) {
-    next(error);
+router.get(
+  '/endpoints',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  async (req, res, next) => {
+    try {
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
+      const endpoints = typeof analyticsService?.getEndpointBreakdown === 'function'
+        ? await analyticsService.getEndpointBreakdown(tenantId).catch(() => [])
+        : [];
+      res.status(200).json(endpoints);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 /**
  * GET /metrics/workers
  * Real-time worker pool health, heartbeat, active concurrency, and processing telemetry.
  */
-router.get('/workers', apiKeyAuth, (req, res, next) => {
-  try {
-    const workerHealth = metricsService.getWorkerHealth();
-    res.status(200).json(workerHealth);
-  } catch (error) {
-    next(error);
+router.get(
+  '/workers',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  (req, res, next) => {
+    try {
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
+      const workerHealth = metricsService.getWorkerHealth();
+      res.status(200).json(workerHealth);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 /**
  * GET /metrics/queue
  * Tenant-isolated delivery queue backlog, waiting time, and processing rate metrics.
  */
-router.get('/queue', apiKeyAuth, async (req, res, next) => {
-  try {
-    const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
-    const queueMetrics = await metricsService.getQueueMetrics(tenantId);
-    res.status(200).json(queueMetrics);
-  } catch (error) {
-    next(error);
+router.get(
+  '/queue',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  async (req, res, next) => {
+    try {
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
+      const queueMetrics = await metricsService.getQueueMetrics(tenantId);
+      res.status(200).json(queueMetrics);
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
 
 /**
  * GET /metrics/prometheus
  * Prometheus scrape endpoint alias (also available at /actuator/prometheus).
- * Requires API key authentication (unlike /actuator/prometheus which relies on
+ * Requires API key or session authentication (unlike /actuator/prometheus which relies on
  * network-level access control inside Docker).
  */
-router.get('/prometheus', apiKeyAuth, async (req, res) => {
-  try {
+router.get(
+  '/prometheus',
+  apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
+  async (req, res) => {
+    try {
+      const tenantId = resolveAuthenticatedTenantId(req, res);
+      if (!tenantId) return;
     // Refresh worker gauges
     try {
       const workerHealth = metricsService.getWorkerHealth();

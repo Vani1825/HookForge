@@ -6,12 +6,37 @@
 import { deliveryState } from '../../domain/deliveryState.js';
 import { deliveryOutcome } from '../../domain/deliveryOutcome.js';
 import deliveryRepository from '../../repositories/jdbc/deliveryRepository.js';
-import { saveCircuit } from '../../repositories/jdbc/endpointRepository.js';
+import * as endpointRepoNs from '../../repositories/jdbc/endpointRepository.js';
 import exponentialJitterRetryPolicy from '../resilience/exponentialJitterRetryPolicy.js';
 import { resolveRetryPolicy } from '../resilience/retryPolicyFactory.js';
 import thresholdCircuitBreaker from '../resilience/thresholdCircuitBreaker.js';
 import clock from '../../utils/clock.js';
 import logger from '../../utils/logger.js';
+
+/**
+ * Update circuit state via recordResult and saveCircuit, or release DB probe lock
+ * if a HALF_OPEN probe yields no state change (e.g. RATE_LIMITED / ENDPOINT_GONE).
+ */
+async function persistCircuitOutcome(endpoint, outcome, now) {
+  const circuitUpdate = await thresholdCircuitBreaker.recordResult(
+    endpoint.id,
+    outcome,
+    endpoint,
+    now
+  );
+  if (circuitUpdate) {
+    await endpointRepoNs.saveCircuit(endpoint.id, circuitUpdate);
+  } else if (
+    (endpoint?.circuitState?.toString() || endpoint?.circuitState) === 'HALF_OPEN' &&
+    typeof endpointRepoNs.releaseCircuitProbe === 'function'
+  ) {
+    await endpointRepoNs.releaseCircuitProbe(
+      endpoint.id,
+      endpoint.circuitUntil ?? null,
+      new Date(now).toISOString()
+    );
+  }
+}
 
 /**
  * Handle delivery outcome and update state.
@@ -79,15 +104,7 @@ export async function handleOutcome(
     }
     
     // Update circuit breaker on success
-    const circuitUpdate = await thresholdCircuitBreaker.recordResult(
-      endpoint.id,
-      outcome,
-      endpoint,
-      now
-    );
-    if (circuitUpdate) {
-      await saveCircuit(endpoint.id, circuitUpdate);
-    }
+    await persistCircuitOutcome(endpoint, outcome, now);
 
     logger.info('Delivery succeeded', {
       deliveryId: delivery.id,
@@ -120,15 +137,7 @@ export async function handleOutcome(
     }
     
     // Update circuit breaker
-    const circuitUpdate = await thresholdCircuitBreaker.recordResult(
-      endpoint.id,
-      outcome,
-      endpoint,
-      now
-    );
-    if (circuitUpdate) {
-      await saveCircuit(endpoint.id, circuitUpdate);
-    }
+    await persistCircuitOutcome(endpoint, outcome, now);
 
     logger.warn('Delivery marked DEAD (endpoint gone)', {
       deliveryId: delivery.id,
@@ -164,15 +173,7 @@ export async function handleOutcome(
     }
     
     // Update circuit breaker
-    const circuitUpdate = await thresholdCircuitBreaker.recordResult(
-      endpoint.id,
-      outcome,
-      endpoint,
-      now
-    );
-    if (circuitUpdate) {
-      await saveCircuit(endpoint.id, circuitUpdate);
-    }
+    await persistCircuitOutcome(endpoint, outcome, now);
 
     logger.warn('Delivery marked DEAD (retry limit exceeded)', {
       deliveryId: delivery.id,
@@ -208,15 +209,7 @@ export async function handleOutcome(
   }
 
   // Update circuit breaker
-  const circuitUpdate = await thresholdCircuitBreaker.recordResult(
-    endpoint.id,
-    outcome,
-    endpoint,
-    now
-  );
-  if (circuitUpdate) {
-    await saveCircuit(endpoint.id, circuitUpdate);
-  }
+  await persistCircuitOutcome(endpoint, outcome, now);
 
   logger.info('Delivery scheduled for retry', {
     deliveryId: delivery.id,

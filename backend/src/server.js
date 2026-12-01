@@ -3,6 +3,9 @@
  * Starts the Express server and handles graceful shutdown.
  */
 
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import app from './app.js';
 import config from './config/index.js';
 import logger from './utils/logger.js';
@@ -11,7 +14,7 @@ import { initRedis, closeRedis } from './config/redis.js';
 import { start as startDispatcher, stop as stopDispatcher } from './services/delivery/dispatcher.js';
 
 let server;
-let isShuttingDown = false;
+let handlersRegistered = false;
 
 async function startServer() {
   try {
@@ -36,103 +39,155 @@ async function startServer() {
       });
     });
 
-    // Start delivery dispatcher after successful server & DB initialization
-    logger.info('Starting delivery dispatcher...');
-    startDispatcher();
-
-    // Initialize Redis client safely (non-blocking)
+    // Initialize Redis client before starting dispatcher so initial polls have Redis available
     logger.info('Initializing Redis connection...');
     await initRedis();
 
-    // Handle graceful shutdown
-    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+    // Start delivery dispatcher after successful server, DB & Redis initialization
+    logger.info('Starting delivery dispatcher...');
+    startDispatcher();
 
-    // Handle uncaught exceptions
-    process.on('uncaughtException', (err) => {
-      logger.error('Uncaught exception', { error: err.message, stack: err.stack });
-      process.exit(1);
-    });
+    if (!handlersRegistered) {
+      handlersRegistered = true;
 
-    // Handle unhandled promise rejections
-    process.on('unhandledRejection', (reason) => {
-      const message = reason instanceof Error ? reason.message : String(reason);
-      logger.error('Unhandled rejection', { error: message });
-      process.exit(1);
-    });
+      // Handle graceful shutdown
+      process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+      process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+      // Handle uncaught exceptions
+      process.on('uncaughtException', (err) => {
+        logger.error('Uncaught exception', { error: err.message, stack: err.stack });
+        process.exit(1);
+      });
+
+      // Handle unhandled promise rejections
+      process.on('unhandledRejection', (reason) => {
+        const message = reason instanceof Error ? reason.message : String(reason);
+        logger.error('Unhandled rejection', { error: message });
+        process.exit(1);
+      });
+    }
   } catch (error) {
     logger.error('Failed to start server', { error: error.message, stack: error.stack });
     process.exit(1);
   }
 }
 
-async function gracefulShutdown(signal) {
-  if (isShuttingDown) {
-    return;
-  }
-  isShuttingDown = true;
-  logger.info(`Received ${signal}, shutting down gracefully...`);
+/**
+ * Create an idempotent graceful shutdown handler.
+ * Stops accepting HTTP requests, awaits dispatcher shutdown/timeout handling completely,
+ * and only then closes PostgreSQL and Redis connections.
+ */
+export function createGracefulShutdown({
+  getServer = () => server,
+  stopDispatcherFn = stopDispatcher,
+  closePoolFn = closePool,
+  closeRedisFn = closeRedis,
+  exitFn = process.exit,
+  dispatcherTimeoutMs = 5000,
+  forceTimeoutMs = 10000,
+} = {}) {
+  let shutdownPromise = null;
 
-  // Stop dispatcher
-  logger.info('Stopping delivery dispatcher...');
-  try {
-    stopDispatcher();
-  } catch (error) {
-    logger.error('Error stopping delivery dispatcher', { error: error.message });
-  }
+  return function handleGracefulShutdown(signal) {
+    if (shutdownPromise) {
+      logger.info('Graceful shutdown already in progress, ignoring duplicate signal', { signal });
+      return shutdownPromise;
+    }
 
-  // Force shutdown after 10 seconds if graceful close hangs
-  const forceTimer = setTimeout(() => {
-    logger.error('Forced shutdown after timeout');
-    process.exit(1);
-  }, 10000);
-  if (forceTimer.unref) {
-    forceTimer.unref();
-  }
+    shutdownPromise = (async () => {
+      logger.info(`Received ${signal}, shutting down gracefully...`);
 
-  // Stop accepting new connections
-  if (server) {
-    server.close(async (err) => {
-      if (err) {
-        logger.error('Error closing HTTP server', { error: err.message });
-      } else {
-        logger.info('HTTP server closed');
+      // Force shutdown after timeout if graceful close hangs
+      const forceTimer = setTimeout(() => {
+        logger.error('Forced shutdown after timeout');
+        exitFn(1);
+      }, forceTimeoutMs);
+      if (forceTimer?.unref) {
+        forceTimer.unref();
       }
 
-      // Close database connections
+      let serverCloseError = null;
+      const httpServer = getServer();
+
+      // Stop accepting new HTTP requests immediately while draining in-flight HTTP work & dispatcher
+      const closeServerPromise = httpServer
+        ? new Promise((resolve) => {
+            httpServer.close((err) => {
+              if (err) {
+                serverCloseError = err;
+                logger.error('Error closing HTTP server', { error: err.message });
+              } else {
+                logger.info('HTTP server closed');
+              }
+              resolve();
+            });
+            if (typeof httpServer.closeIdleConnections === 'function') {
+              httpServer.closeIdleConnections();
+            }
+          })
+        : Promise.resolve();
+
+      const stopDispatcherPromise = (async () => {
+        logger.info('Stopping delivery dispatcher...');
+        try {
+          const result = await stopDispatcherFn({ timeoutMs: dispatcherTimeoutMs });
+          if (result?.remainingWorkers > 0) {
+            logger.warn('Dispatcher stopped with active workers still in flight; leases will recover via LeaseReaper', {
+              remainingWorkers: result.remainingWorkers,
+              timedOut: Boolean(result.timedOut),
+            });
+          } else {
+            logger.info('Delivery dispatcher stopped cleanly');
+          }
+        } catch (error) {
+          logger.error('Error stopping delivery dispatcher', { error: error.message });
+        }
+      })();
+
+      // Never close PostgreSQL or Redis until HTTP drain & dispatcher shutdown/timeout have finished
+      await Promise.all([closeServerPromise, stopDispatcherPromise]);
+
       try {
-        await closePool();
+        await closePoolFn();
         logger.info('Database pool closed');
       } catch (error) {
         logger.error('Error closing database pool', { error: error.message });
       }
 
-      // Close Redis connection
       try {
-        await closeRedis();
+        await closeRedisFn();
         logger.info('Redis connection closed');
       } catch (error) {
         logger.error('Error closing Redis connection', { error: error.message });
       }
 
-      process.exit(err ? 1 : 0);
-    });
-  } else {
-    try {
-      await closePool();
-      logger.info('Database pool closed');
-    } catch (error) {
-      logger.error('Error closing database pool', { error: error.message });
-    }
+      clearTimeout(forceTimer);
+      exitFn(serverCloseError ? 1 : 0);
+    })();
 
-    try {
-      await closeRedis();
-      logger.info('Redis connection closed');
-    } catch (error) {
-      logger.error('Error closing Redis connection', { error: error.message });
-    }
-    process.exit(0);
+    return shutdownPromise;
+  };
+}
+
+export const gracefulShutdown = createGracefulShutdown();
+export { startServer };
+
+function isDirectExecution() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    const entryPath = fs.realpathSync(path.resolve(process.argv[1]));
+    const modulePath = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32'
+      ? entryPath.toLowerCase() === modulePath.toLowerCase()
+      : entryPath === modulePath;
+  } catch {
+    return false;
   }
 }
 
-startServer();
+if (isDirectExecution()) {
+  startServer();
+}
