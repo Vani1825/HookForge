@@ -179,4 +179,124 @@ describe('JdbcMetricsRepository', () => {
       expect(result[0]).toHaveProperty('total');
     });
   });
+
+  describe('getQueueMetrics', () => {
+    it('should query queue snapshot using d.updated_at with tenant isolation', async () => {
+      // Mock main query and rate query
+      query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              total_deliveries: 15,
+              pending_count: 5,
+              in_flight_count: 2,
+              scheduled_count: 1,
+              retrying_count: 3,
+              dead_letter_count: 1,
+              succeeded_count: 4,
+              oldest_pending_age_seconds: 120,
+              average_waiting_time_ms: 2500,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [{ recent_attempts: 60 }],
+        });
+
+      const result = await metricsRepository.getQueueMetrics(tenantId);
+
+      expect(query).toHaveBeenCalledTimes(2);
+
+      // Verify the main SQL query references d.updated_at and NOT d.last_attempt_at
+      const mainSql = query.mock.calls[0][0];
+      expect(mainSql).toContain('d.updated_at IS NOT NULL');
+      expect(mainSql).not.toContain('d.last_attempt_at');
+      expect(mainSql).toContain('ep.tenant_id = $1');
+      expect(query.mock.calls[0][1]).toEqual([tenantId]);
+
+      // Verify rate SQL query
+      const rateSql = query.mock.calls[1][0];
+      expect(rateSql).toContain('da.created_at >= NOW() - INTERVAL');
+      expect(rateSql).toContain('ep.tenant_id = $1');
+      expect(query.mock.calls[1][1]).toEqual([tenantId]);
+
+      // Verify returned metrics
+      expect(result.totalDeliveries).toBe(15);
+      expect(result.totalQueued).toBe(15);
+      expect(result.pendingCount).toBe(5);
+      expect(result.inFlightCount).toBe(2);
+      expect(result.currentlyProcessing).toBe(2);
+      expect(result.scheduledCount).toBe(1);
+      expect(result.retryingCount).toBe(3);
+      expect(result.deadLetterCount).toBe(1);
+      expect(result.succeededCount).toBe(4);
+      expect(result.queueBacklog).toBe(8); // pendingCount + retryingCount = 5 + 3
+      expect(result.activeQueueLoad).toBe(10); // backlog + inFlightCount = 8 + 2
+      expect(result.queueProcessingRate).toBe(0.2); // 60 attempts / 300s = 0.2/s
+      expect(result.averageWaitingTimeMs).toBe(2500);
+      expect(result.oldestPendingAgeSeconds).toBe(120);
+      expect(result.timestamp).toBeDefined();
+    });
+
+    it('should query system-wide queue metrics when tenantId is null', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              total_deliveries: 100,
+              pending_count: 20,
+              in_flight_count: 5,
+              scheduled_count: 0,
+              retrying_count: 10,
+              dead_letter_count: 5,
+              succeeded_count: 60,
+              oldest_pending_age_seconds: 45,
+              average_waiting_time_ms: 1500,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [{ recent_attempts: 300 }],
+        });
+
+      const result = await metricsRepository.getQueueMetrics(null);
+
+      expect(query).toHaveBeenCalledTimes(2);
+
+      const mainSql = query.mock.calls[0][0];
+      expect(mainSql).toContain('d.updated_at IS NOT NULL');
+      expect(mainSql).not.toContain('d.last_attempt_at');
+      expect(mainSql).not.toContain('ep.tenant_id = $1');
+      expect(query.mock.calls[0][1]).toEqual([]);
+
+      expect(result.totalDeliveries).toBe(100);
+      expect(result.queueProcessingRate).toBe(1.0); // 300 / 300 = 1.0/s
+      expect(result.queueBacklog).toBe(30);
+    });
+
+    it('should handle rate query failure gracefully and default to 0 rate', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              total_deliveries: 10,
+              pending_count: 2,
+              in_flight_count: 0,
+              scheduled_count: 0,
+              retrying_count: 0,
+              dead_letter_count: 0,
+              succeeded_count: 8,
+              oldest_pending_age_seconds: 0,
+              average_waiting_time_ms: 500,
+            },
+          ],
+        })
+        .mockRejectedValueOnce(new Error('Rate query timed out'));
+
+      const result = await metricsRepository.getQueueMetrics(tenantId);
+
+      expect(result.totalDeliveries).toBe(10);
+      expect(result.queueProcessingRate).toBe(0);
+    });
+  });
 });

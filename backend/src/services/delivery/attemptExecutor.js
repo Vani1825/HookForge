@@ -3,7 +3,7 @@
  * Signs the payload, sends the webhook, and classifies the outcome.
  */
 
-import { sign } from './hmacSha256Signer.js';
+import { sign, signWithRotation } from './hmacSha256Signer.js';
 import httpWebhookSender from './httpWebhookSender.js';
 import { classify } from './defaultResponseClassifier.js';
 import { createDeliveryAttempt } from '../../domain/models/deliveryAttempt.js';
@@ -37,8 +37,16 @@ export async function execute(delivery, endpoint) {
       ? event.payloadJson
       : JSON.stringify(event.payloadJson);
 
-    // Generate signature
-    const signature = sign(endpoint.secret, payloadJson, timestamp);
+    // Generate signature (dual-sign during active secret rotation grace period)
+    const activePreviousSecret =
+      endpoint.previousSecret &&
+      endpoint.previousSecretExpiresAt &&
+      new Date(endpoint.previousSecretExpiresAt).getTime() > Date.now()
+        ? endpoint.previousSecret
+        : null;
+    const signature = activePreviousSecret
+      ? signWithRotation(endpoint.secret, payloadJson, timestamp, activePreviousSecret)
+      : sign(endpoint.secret, payloadJson, timestamp);
 
     // Configurable timeouts and response limits
     const connectTimeoutMs = config?.http?.connectTimeoutMs ?? 3000;

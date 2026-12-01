@@ -16,6 +16,7 @@ import {
   tenantRateLimiter,
   healthRateLimiter,
 } from './middleware/rateLimiter.js';
+import { prometheusMiddleware } from './middleware/prometheusMiddleware.js';
 import healthRouter from './routes/health.js';
 import endpointsRouter from './routes/endpoints.js';
 import eventsRouter from './routes/events.js';
@@ -23,11 +24,17 @@ import deliveriesRouter from './routes/deliveries.js';
 import metricsRouter from './routes/metrics.js';
 import templatesRouter from './routes/templates.js';
 import authRouter from './routes/auth.js';
+import actuatorRouter from './routes/actuator.js';
 
 const app = express();
 
 // Trust proxy (safe proxy resolution; default is false unless TRUST_PROXY is configured)
 app.set('trust proxy', config.trustProxy);
+
+// ── Prometheus HTTP instrumentation (applied before all other middleware) ───
+// Records hookforge_http_requests_total and hookforge_http_request_duration_seconds.
+// Excludes /actuator/prometheus itself to avoid circular metrics.
+app.use(prometheusMiddleware);
 
 // Request logging middleware
 app.use((req, res, next) => {
@@ -47,6 +54,10 @@ app.use(cookieParser());
 
 // Health check route (no authentication required; rate-limited per IP before database access)
 app.use('/health', healthRateLimiter(), healthRouter);
+
+// ── Actuator routes (no API-key auth – access is network-restricted by Docker) ──
+// /actuator/prometheus is already excluded from apiKeyAuth via isActuatorPath() in auth.js.
+app.use('/actuator', actuatorRouter);
 
 // JSON body parser with configured maximum payload size limit
 const jsonParser = express.json({ limit: config.ingest.maxPayloadBytes });

@@ -21,18 +21,39 @@ const ALLOWED_SCHEMES = new Set(['http:', 'https:']);
 const BANNED_HOST_SUFFIXES = [
   '.local',
   '.localhost',
+  '.localdomain',
   '.internal',
+  '.intranet',
   '.lan',
   '.corp',
   '.home',
+  '.home.arpa',
   '.arpa',
+  '.priv',
+  '.private',
+  '.cluster.local',
+  '.svc.cluster.local',
+  '.onion',
+  '.docker',
+  '.podman',
 ];
 
 const BANNED_EXACT_HOSTNAMES = new Set([
   'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
   'metadata.google.internal',
+  'metadata.goog',
+  'metadata.google',
+  'metadata.azure.internal',
+  'kubernetes.default',
+  'kubernetes.default.svc',
+  'kubernetes.default.svc.cluster.local',
   'instance-data',
   'metadata',
+  'wpad',
+  'consul',
 ]);
 
 /**
@@ -218,6 +239,18 @@ export function isPrivateOrReservedIPv6(words, allowLocal = false) {
     return !effectiveAllowLocal;
   }
 
+  // Deprecated IPv4-compatible IPv6 (::/96, e.g. ::127.0.0.1, ::169.254.169.254)
+  if (
+    words[0] === 0 &&
+    words[1] === 0 &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0
+  ) {
+    return true;
+  }
+
   // IPv4-mapped IPv6 (::ffff:0:0/96)
   if (
     words[0] === 0 &&
@@ -241,12 +274,52 @@ export function isPrivateOrReservedIPv6(words, allowLocal = false) {
     return false;
   }
 
+  // NAT64 local-use prefix (64:ff9b:1::/48)
+  if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0x0001) {
+    return true;
+  }
+
+  // NAT64 well-known prefix (64:ff9b::/96) - embeds IPv4 in words[6] & words[7]
+  if (
+    words[0] === 0x0064 &&
+    words[1] === 0xff9b &&
+    words[2] === 0 &&
+    words[3] === 0 &&
+    words[4] === 0 &&
+    words[5] === 0
+  ) {
+    const v4Long = ((words[6] << 16) | words[7]) >>> 0;
+    for (const [start, end] of IPV4_BLOCKED_RANGES) {
+      if (v4Long >= start && v4Long <= end) return true;
+    }
+  }
+
   // 6to4 prefix (2002::/16) - embeds IPv4 in words[1] & words[2]
   if (words[0] === 0x2002) {
     const v4Long = ((words[1] << 16) | words[2]) >>> 0;
     for (const [start, end] of IPV4_BLOCKED_RANGES) {
       if (v4Long >= start && v4Long <= end) return true;
     }
+  }
+
+  // Discard-Only (100::/64 - RFC 6666)
+  if (words[0] === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) {
+    return true;
+  }
+
+  // Teredo tunneling (2001::/32 - RFC 4380)
+  if (words[0] === 0x2001 && words[1] === 0x0000) {
+    return true;
+  }
+
+  // Benchmarking (2001:2::/48 - RFC 5180)
+  if (words[0] === 0x2001 && words[1] === 0x0002 && words[2] === 0x0000) {
+    return true;
+  }
+
+  // ORCHIDv2 (2001:20::/28 - RFC 7343)
+  if (words[0] === 0x2001 && (words[1] & 0xfff0) === 0x0020) {
+    return true;
   }
 
   // Link-local unicast (fe80::/10)
@@ -399,8 +472,17 @@ export async function validateAndResolveUrl(urlString, options = {}) {
   // Check for obfuscated IP format in raw input before WHATWG normalization
   const rawHostMatch = urlString.trim().match(/^https?:\/\/(?:[^@]+@)?(\[[^\]]+\]|[^/?#:]+)/i);
   if (rawHostMatch) {
-    const rawHost = rawHostMatch[1];
+    const rawHost = rawHostMatch[1].replace(/\.+$/, '');
     if (/^0x[0-9a-f]+$/i.test(rawHost) || /^\d+$/.test(rawHost)) {
+      throw new ValidationError(`Obfuscated IP address representations are blocked: ${rawHost}`);
+    }
+    const rawParts = rawHost.split('.');
+    if (
+      rawParts.length >= 2 &&
+      rawParts.length <= 4 &&
+      rawParts.every((p) => /^(?:0x[0-9a-f]+|\d+)$/i.test(p)) &&
+      (rawParts.length < 4 || rawParts.some((p) => /^0x/i.test(p) || (p.length > 1 && p.startsWith('0'))))
+    ) {
       throw new ValidationError(`Obfuscated IP address representations are blocked: ${rawHost}`);
     }
   }
@@ -413,12 +495,13 @@ export async function validateAndResolveUrl(urlString, options = {}) {
     }
   }
 
-  // 4. Hostname extraction & cleanup
+  // 4. Hostname extraction & cleanup (strip trailing DNS root dots to prevent FQDN bypass)
   let hostname = url.hostname.trim().toLowerCase();
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
     hostname = hostname.slice(1, -1);
   }
-  if (!hostname) {
+  hostname = hostname.replace(/\.+$/, '');
+  if (!hostname || hostname.includes('..')) {
     throw new ValidationError('Webhook URL must include a valid hostname.');
   }
 

@@ -5,6 +5,9 @@
  * GET /metrics/timeseries - Time-series throughput metrics
  * GET /metrics/distribution - Delivery status distribution
  * GET /metrics/endpoints - Per-endpoint breakdown
+ * GET /metrics/workers - Real-time worker pool health
+ * GET /metrics/queue - Tenant-isolated delivery queue metrics
+ * GET /metrics/prometheus - Prometheus scrape endpoint (alias for /actuator/prometheus)
  */
 
 import express from 'express';
@@ -12,6 +15,8 @@ import { query, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
 import metricsService from '../services/metrics/metricsService.js';
 import analyticsService from '../services/analytics/analyticsService.js';
+import { register, updateWorkerGauges, updateQueueGauges } from '../metrics/prometheus.js';
+import logger from '../utils/logger.js';
 
 const router = express.Router();
 
@@ -216,6 +221,41 @@ router.get('/queue', apiKeyAuth, async (req, res, next) => {
     res.status(200).json(queueMetrics);
   } catch (error) {
     next(error);
+  }
+});
+
+/**
+ * GET /metrics/prometheus
+ * Prometheus scrape endpoint alias (also available at /actuator/prometheus).
+ * Requires API key authentication (unlike /actuator/prometheus which relies on
+ * network-level access control inside Docker).
+ */
+router.get('/prometheus', apiKeyAuth, async (req, res) => {
+  try {
+    // Refresh worker gauges
+    try {
+      const workerHealth = metricsService.getWorkerHealth();
+      updateWorkerGauges(workerHealth);
+    } catch (err) {
+      logger.debug('Worker gauge update skipped', { error: err.message });
+    }
+
+    // Refresh queue gauges (system-wide, not tenant-scoped, for Prometheus)
+    try {
+      const queueMetrics = await metricsService.getQueueMetrics(null).catch(() => null);
+      if (queueMetrics) {
+        updateQueueGauges(queueMetrics);
+      }
+    } catch (err) {
+      logger.debug('Queue gauge update skipped', { error: err.message });
+    }
+
+    const output = await register.metrics();
+    res.set('Content-Type', register.contentType);
+    res.end(output);
+  } catch (err) {
+    logger.error('Prometheus metrics endpoint error', { error: err.message });
+    res.status(500).set('Content-Type', 'text/plain').end('# Prometheus scrape error\n');
   }
 });
 

@@ -1,0 +1,38 @@
+# Prometheus configuration for HookForge
+# Scrapes the HookForge application's /actuator/prometheus endpoint every 5 seconds.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+  external_labels:
+    monitor: 'hookforge'
+    environment: 'docker'
+
+# ── Alerting rules (file-based, extend as needed) ───────────────────────────
+# rule_files:
+#   - "alerts/*.yml"
+
+# ── Scrape configurations ────────────────────────────────────────────────────
+scrape_configs:
+
+  # HookForge application – main Prometheus scrape endpoint
+  - job_name: 'hookforge'
+    scrape_interval: 5s
+    scrape_timeout: 5s
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - 'app:8080'
+        labels:
+          service: 'hookforge-backend'
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    scrape_interval: 30s
+    static_configs:
+      - targets:
+          - 'localhost:9090'
+        labels:
+          service: 'prometheus'

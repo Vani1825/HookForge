@@ -15,6 +15,25 @@ import logger from '../utils/logger.js';
 const router = express.Router();
 
 /**
+ * Validate HTTP/HTTPS URL syntax without rejecting valid public IPv4/IPv6 literals.
+ * SSRF/DNS validation is enforced subsequently in endpointService / httpWebhookSender.
+ */
+function validateHttpUrlSyntax(val) {
+  if (!val || typeof val !== 'string') {
+    throw new Error('URL must be a valid HTTP or HTTPS URL');
+  }
+  try {
+    const u = new URL(val);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      throw new Error('URL must be a valid HTTP or HTTPS URL');
+    }
+  } catch {
+    throw new Error('URL must be a valid HTTP or HTTPS URL');
+  }
+  return true;
+}
+
+/**
  * POST /endpoints
  * Create a new endpoint for the authenticated tenant.
  */
@@ -27,18 +46,7 @@ router.post(
         if ((req.body?.templateId || req.body?.template_id) && (val === undefined || val === null || val === '')) {
           return true;
         }
-        if (!val || typeof val !== 'string') {
-          throw new Error('URL must be a valid HTTP or HTTPS URL');
-        }
-        try {
-          const u = new URL(val);
-          if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-            throw new Error('URL must be a valid HTTP or HTTPS URL');
-          }
-        } catch {
-          throw new Error('URL must be a valid HTTP or HTTPS URL');
-        }
-        return true;
+        return validateHttpUrlSyntax(val);
       }),
     body('templateId')
       .optional()
@@ -264,8 +272,7 @@ router.patch(
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('active')
       .optional()
       .isBoolean()
@@ -406,8 +413,7 @@ router.post(
   [
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('endpointId')
       .optional()
       .isUUID()
@@ -487,8 +493,7 @@ router.post(
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
       .optional()
-      .isURL({ protocols: ['http', 'https'], require_protocol: true })
-      .withMessage('URL must be a valid HTTP or HTTPS URL'),
+      .custom(validateHttpUrlSyntax),
     body('method')
       .optional()
       .isString()
@@ -543,6 +548,75 @@ router.post(
       ) {
         return res.status(404).json({
           error: 'Not Found',
+          message: error.message,
+        });
+      }
+      next(error);
+    }
+  }
+);
+
+/**
+ * POST /endpoints/:id/rotate-secret
+ * Rotate the webhook HMAC signing secret for an endpoint.
+ * Supports an optional gracePeriodSeconds window (0..604800, default 86400).
+ */
+router.post(
+  '/:id/rotate-secret',
+  apiKeyAuth,
+  [
+    param('id').isUUID().withMessage('Invalid endpoint ID'),
+    body('gracePeriodSeconds')
+      .optional()
+      .isInt({ min: 0, max: 604800 })
+      .withMessage('gracePeriodSeconds must be an integer between 0 and 604800'),
+    body('grace_period_seconds')
+      .optional()
+      .isInt({ min: 0, max: 604800 })
+      .withMessage('grace_period_seconds must be an integer between 0 and 604800'),
+  ],
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+        });
+      }
+
+      const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
+      const { id } = req.params;
+      const gracePeriodSeconds =
+        req.body?.gracePeriodSeconds !== undefined
+          ? req.body.gracePeriodSeconds
+          : req.body?.grace_period_seconds;
+
+      const rotated = await endpointService.rotateSecret(tenantId, id, {
+        gracePeriodSeconds,
+      });
+
+      if (!rotated) {
+        return res.status(404).json({
+          error: 'Not Found',
+          message: 'Endpoint not found',
+        });
+      }
+
+      logger.info('Endpoint signing secret rotated via API', {
+        endpointId: id,
+        tenantId,
+      });
+
+      res.status(200).json(rotated);
+    } catch (error) {
+      if (
+        error.name === 'ValidationError' ||
+        error.type === 'validation_error' ||
+        error.statusCode === 400
+      ) {
+        return res.status(400).json({
+          error: 'Validation Error',
           message: error.message,
         });
       }

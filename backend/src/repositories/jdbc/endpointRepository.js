@@ -23,6 +23,19 @@ function mapRowToEndpoint(row) {
     throw new Error(`Endpoint ${row.id} has no secret configured`);
   }
 
+  let previousSecret = null;
+  if (row.previous_secret_ciphertext) {
+    previousSecret = decryptSecret({
+      ciphertext: row.previous_secret_ciphertext,
+      iv: row.previous_secret_iv,
+      tag: row.previous_secret_tag,
+      version: row.previous_secret_version,
+    });
+  }
+
+  const formatTs = (val) =>
+    val ? (val instanceof Date ? val.toISOString() : val) : null;
+
   return createEndpoint({
     id: row.id,
     tenantId: row.tenant_id,
@@ -32,6 +45,13 @@ function mapRowToEndpoint(row) {
     secretIv: row.secret_iv,
     secretTag: row.secret_tag,
     secretVersion: row.secret_version,
+    previousSecret,
+    previousSecretCiphertext: row.previous_secret_ciphertext ?? null,
+    previousSecretIv: row.previous_secret_iv ?? null,
+    previousSecretTag: row.previous_secret_tag ?? null,
+    previousSecretVersion: row.previous_secret_version ?? null,
+    previousSecretExpiresAt: formatTs(row.previous_secret_expires_at),
+    secretRotatedAt: formatTs(row.secret_rotated_at),
     active: row.active,
     rateLimitRps: row.rate_limit_rps,
     nextSeq: row.next_seq,
@@ -472,6 +492,77 @@ export async function deactivate(endpointId) {
   }
 }
 
+/**
+ * Rotate an endpoint's webhook signing secret atomically, encrypting both the new secret
+ * and optional grace-period previous secret at rest via AES-256-GCM.
+ *
+ * @param {string} endpointId - Endpoint UUID
+ * @param {string} tenantId - Tenant UUID for tenant-scoped isolation
+ * @param {string} newSecret - Newly generated signing secret (plaintext before encryption)
+ * @param {string|null} [previousSecret=null] - Previous secret to retain during grace period
+ * @param {string|Date|null} [previousSecretExpiresAt=null] - Expiration timestamp for previous secret
+ * @returns {Promise<Object|null>} Updated Endpoint domain model or null if not found
+ */
+export async function rotateSecret(
+  endpointId,
+  tenantId,
+  newSecret,
+  previousSecret = null,
+  previousSecretExpiresAt = null
+) {
+  const encryptedNew = encryptSecret(newSecret);
+  const encryptedPrev =
+    previousSecret && previousSecretExpiresAt ? encryptSecret(previousSecret) : null;
+
+  const sql = `
+    UPDATE endpoints
+    SET secret = NULL,
+        secret_ciphertext = $1,
+        secret_iv = $2,
+        secret_tag = $3,
+        secret_version = $4,
+        previous_secret_ciphertext = $5,
+        previous_secret_iv = $6,
+        previous_secret_tag = $7,
+        previous_secret_version = $8,
+        previous_secret_expires_at = $9,
+        secret_rotated_at = now()
+    WHERE id = $10 AND tenant_id = $11
+    RETURNING *
+  `;
+
+  try {
+    const result = await query(sql, [
+      encryptedNew.ciphertext,
+      encryptedNew.iv,
+      encryptedNew.tag,
+      encryptedNew.version,
+      encryptedPrev ? encryptedPrev.ciphertext : null,
+      encryptedPrev ? encryptedPrev.iv : null,
+      encryptedPrev ? encryptedPrev.tag : null,
+      encryptedPrev ? encryptedPrev.version : null,
+      encryptedPrev ? previousSecretExpiresAt : null,
+      endpointId,
+      tenantId,
+    ]);
+
+    if (result.rows.length === 0) {
+      return null;
+    }
+
+    const updated = mapRowToEndpoint(result.rows[0]);
+    return updated.secret
+      ? updated
+      : createEndpoint({ ...updated, secret: newSecret, previousSecret });
+  } catch (error) {
+    logger.error('Failed to rotate endpoint signing secret', {
+      error: error.message,
+      endpointId,
+    });
+    throw error;
+  }
+}
+
 export default {
   // EndpointRepository
   insert,
@@ -481,6 +572,7 @@ export default {
   findActiveByTenant,
   findDueEndpoints,
   update,
+  rotateSecret,
   // SequenceAllocator
   allocate,
   // EndpointHealthStore
