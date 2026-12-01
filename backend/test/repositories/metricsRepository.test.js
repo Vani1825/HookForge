@@ -216,7 +216,8 @@ describe('JdbcMetricsRepository', () => {
 
       // Verify rate SQL query
       const rateSql = query.mock.calls[1][0];
-      expect(rateSql).toContain('da.started_at >= NOW() - INTERVAL');
+
+ expect(rateSql).toContain('da.started_at >= NOW() - INTERVAL');
       expect(rateSql).toContain('ep.tenant_id = $1');
       expect(query.mock.calls[1][1]).toEqual([tenantId]);
 
