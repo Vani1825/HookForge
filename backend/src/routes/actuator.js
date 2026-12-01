@@ -25,9 +25,12 @@
 import { Router } from 'express';
 import { register, updateWorkerGauges, updateQueueGauges } from '../metrics/prometheus.js';
 import metricsService from '../services/metrics/metricsService.js';
+import { actuatorAuth } from '../middleware/actuatorAuth.js';
 import logger from '../utils/logger.js';
 
 const router = Router();
+
+router.use(actuatorAuth());
 
 /**
  * GET /actuator/prometheus

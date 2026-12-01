@@ -501,3 +501,105 @@ describe('Monitoring configuration files', () => {
     expect(dashboard.panels.length).toBeGreaterThan(0);
   });
 });
+
+// ─── 8. Actuator access control & restriction ─────────────────────────────────
+describe('Actuator access control (actuatorAuth)', () => {
+  it('allows private Docker/RFC1918 and loopback IPs without forwarding headers in production', async () => {
+    const { actuatorAuth, isPrivateOrLoopbackIp } = await import(
+      '../../src/middleware/actuatorAuth.js'
+    );
+    expect(isPrivateOrLoopbackIp('127.0.0.1')).toBe(true);
+    expect(isPrivateOrLoopbackIp('::1')).toBe(true);
+    expect(isPrivateOrLoopbackIp('::ffff:172.18.0.3')).toBe(true);
+    expect(isPrivateOrLoopbackIp('10.0.1.5')).toBe(true);
+    expect(isPrivateOrLoopbackIp('192.168.1.20')).toBe(true);
+    expect(isPrivateOrLoopbackIp('169.254.169.254')).toBe(false);
+    expect(isPrivateOrLoopbackIp('203.0.113.10')).toBe(false);
+
+    const mw = actuatorAuth({
+      getConfig: () => ({ nodeEnv: 'production', actuator: { token: null, allowPublic: false } }),
+    });
+    const req = {
+      path: '/prometheus',
+      headers: {},
+      ip: '172.18.0.4',
+      socket: { remoteAddress: '172.18.0.4' },
+    };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const next = vi.fn();
+
+    await mw(req, res, next);
+    expect(next).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('blocks public IPs, metadata IPs, and proxied X-Forwarded-For requests in production when no token is configured', async () => {
+    const { actuatorAuth } = await import('../../src/middleware/actuatorAuth.js');
+    const mw = actuatorAuth({
+      getConfig: () => ({ nodeEnv: 'production', actuator: { token: null, allowPublic: false } }),
+    });
+
+    for (const reqCase of [
+      { path: '/prometheus', headers: {}, ip: '203.0.113.10', socket: { remoteAddress: '203.0.113.10' } },
+      { path: '/', headers: {}, ip: '169.254.169.254', socket: { remoteAddress: '169.254.169.254' } },
+      {
+        path: '/prometheus',
+        headers: { 'x-forwarded-for': '203.0.113.10' },
+        ip: '172.18.0.4',
+        socket: { remoteAddress: '172.18.0.4' },
+      },
+    ]) {
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+      const next = vi.fn();
+      await mw(reqCase, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
+  it('requires valid ACTUATOR_TOKEN when configured and leaves /actuator/health open', async () => {
+    const { actuatorAuth } = await import('../../src/middleware/actuatorAuth.js');
+    const mw = actuatorAuth({
+      getConfig: () => ({
+        nodeEnv: 'production',
+        actuator: { token: 'super-secret-scrape-token', allowPublic: false },
+      }),
+    });
+
+    // Missing token -> 401
+    const resMissing = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextMissing = vi.fn();
+    await mw(
+      { path: '/prometheus', headers: {}, ip: '172.18.0.4', socket: { remoteAddress: '172.18.0.4' } },
+      resMissing,
+      nextMissing
+    );
+    expect(resMissing.status).toHaveBeenCalledWith(401);
+    expect(nextMissing).not.toHaveBeenCalled();
+
+    // Valid Bearer token -> allowed
+    const resValid = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextValid = vi.fn();
+    await mw(
+      {
+        path: '/prometheus',
+        headers: { authorization: 'Bearer super-secret-scrape-token' },
+        ip: '203.0.113.10',
+        socket: { remoteAddress: '203.0.113.10' },
+      },
+      resValid,
+      nextValid
+    );
+    expect(nextValid).toHaveBeenCalled();
+
+    // /actuator/health remains accessible as liveness probe
+    const resHealth = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextHealth = vi.fn();
+    await mw(
+      { path: '/health', headers: {}, ip: '203.0.113.10', socket: { remoteAddress: '203.0.113.10' } },
+      resHealth,
+      nextHealth
+    );
+    expect(nextHealth).toHaveBeenCalled();
+  });
+});

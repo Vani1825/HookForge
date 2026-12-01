@@ -2,34 +2,54 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: webhooks
-      POSTGRES_USER: webhooks
-      POSTGRES_PASSWORD: webhooks
-    ports:
-      - "${POSTGRES_PORT:-5434}:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-webhooks}
+      POSTGRES_USER: ${POSTGRES_USER:-webhooks}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U webhooks -d webhooks"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-webhooks} -d $${POSTGRES_DB:-webhooks}"]
       interval: 3s
       timeout: 3s
       retries: 15
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - data_internal
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    command: redis-server --appendonly yes
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes
+        fi
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        [
+          "CMD-SHELL",
+          "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi",
+        ]
       interval: 3s
       timeout: 3s
       retries: 15
     volumes:
       - redisdata:/data
+    networks:
+      - data_internal
+    restart: unless-stopped
 
   app:
     build: ./backend
+    init: true
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,47 +58,54 @@ services:
     environment:
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
-      DATABASE_USER: webhooks
-      DATABASE_PASSWORD: webhooks
-      DATABASE_NAME: webhooks
-      DATABASE_URL: "postgresql://webhooks:webhooks@postgres:5432/webhooks"
+      DATABASE_USER: ${POSTGRES_USER:-webhooks}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DATABASE_NAME: ${POSTGRES_DB:-webhooks}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_ENABLED: "true"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 8080
       HOST: 0.0.0.0
-      ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
-      WEBHOOK_SECRET_ENCRYPTION_KEY: ${WEBHOOK_SECRET_ENCRYPTION_KEY:-xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A=}
-    command: sh -c "node scripts/migrate.js && if [ \"$$NODE_ENV\" != \"production\" ]; then node scripts/seed.js; fi && node src/server.js"
-    ports:
-      - "${BACKEND_PORT:-8080}:8080"
-      - "8081:8080"
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ACTUATOR_TOKEN: ${ACTUATOR_TOKEN:-}
+      ACTUATOR_ALLOW_PUBLIC: "false"
+      WEBHOOK_SECRET_ENCRYPTION_KEY: ${WEBHOOK_SECRET_ENCRYPTION_KEY:?WEBHOOK_SECRET_ENCRYPTION_KEY is required}
+    command:
+      - sh
+      - -c
+      - node scripts/migrate.js && if [ "$$NODE_ENV" != "production" ]; then node scripts/seed.js; fi && exec node src/server.js
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))\""]
-      interval: 5s
-      timeout: 3s
+      interval: 10s
+      timeout: 5s
       retries: 10
-      start_period: 5s
+      start_period: 15s
+    networks:
+      - data_internal
+      - monitoring_internal
+      - egress
+    restart: unless-stopped
 
   # ── Prometheus ───────────────────────────────────────────────────────────────
-  # Scrapes HookForge application metrics every 5 seconds via /actuator/prometheus.
-  # Accessible only on the internal Docker network; exposed on host port 9090 for
-  # the Prometheus UI and Grafana to query.
+  # Scrapes HookForge application metrics every 5 seconds via /actuator/prometheus
+  # over the internal monitoring_internal network.
   prometheus:
     image: prom/prometheus:v2.51.0
+    security_opt:
+      - no-new-privileges:true
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=15d'
       - '--web.console.libraries=/usr/share/prometheus/console_libraries'
       - '--web.console.templates=/usr/share/prometheus/consoles'
-      - '--web.enable-lifecycle'
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
-    ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
     depends_on:
       app:
         condition: service_healthy
@@ -88,33 +115,31 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    networks:
+      - monitoring_internal
     restart: unless-stopped
 
   # ── Grafana ──────────────────────────────────────────────────────────────────
   # Pre-configured with:
   #   • Prometheus datasource (auto-provisioned)
   #   • HookForge overview dashboard (auto-provisioned)
-  # Default login: admin / hookforge (override via GRAFANA_ADMIN_PASSWORD)
+  # Admin password is supplied through GRAFANA_ADMIN_PASSWORD in .env
   grafana:
     image: grafana/grafana:10.4.1
+    security_opt:
+      - no-new-privileges:true
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-hookforge}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_INSTALL_PLUGINS: ""
-      # Serve Grafana on the root path
       GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s:%(http_port)s/"
     volumes:
-      # Datasource and dashboard provisioning configs
       - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      # Dashboard JSON files loaded by the provisioner
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-      # Persistent Grafana state (alerts, annotations, users, etc.)
       - grafana_data:/var/lib/grafana
-    ports:
-      - "${GRAFANA_PORT:-3001}:3000"
     depends_on:
       prometheus:
         condition: service_healthy
@@ -124,7 +149,17 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+    networks:
+      - monitoring_internal
     restart: unless-stopped
+
+networks:
+  data_internal:
+    internal: true
+  monitoring_internal:
+    internal: true
+  egress:
+    driver: bridge
 
 volumes:
   pgdata:

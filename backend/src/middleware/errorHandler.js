@@ -4,6 +4,7 @@
  */
 
 import logger from '../utils/logger.js';
+import config from '../config/index.js';
 
 /**
  * Custom error classes
@@ -111,7 +112,7 @@ export function errorHandler(err, req, res, next) {
   }
 
   // Determine message (don't expose internal errors in production)
-  const isDevelopment = process.env.NODE_ENV === 'development';
+  const isDevelopment = config.nodeEnv === 'development';
   const message = statusCode === 500 && !isDevelopment ? 'Internal server error' : err.message;
 
   // Send error response

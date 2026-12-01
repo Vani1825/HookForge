@@ -1,0 +1,45 @@
+# Local development Docker Compose override.
+# Loaded automatically by `docker compose up`.
+# Binds development ports exclusively to 127.0.0.1 (loopback) instead of 0.0.0.0.
+# Attaches dev_host bridge network so loopback host ports work alongside internal: true networks.
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    networks:
+      - data_internal
+      - dev_host
+
+  redis:
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    networks:
+      - data_internal
+      - dev_host
+
+  app:
+    environment:
+      NODE_ENV: development
+      SSRF_ALLOW_LOCAL: ${SSRF_ALLOW_LOCAL:-false}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+      - "127.0.0.1:${BACKEND_DEV_ALT_PORT:-8081}:8080"
+
+  prometheus:
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - monitoring_internal
+      - dev_host
+
+  grafana:
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    networks:
+      - monitoring_internal
+      - dev_host
+
+networks:
+  dev_host:
+    driver: bridge

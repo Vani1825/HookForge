@@ -72,12 +72,14 @@ class ApiClient {
   private getBaseUrl(): string {
     const customBase = localStorage.getItem('hookforge_api_base_url')
     if (customBase && customBase.trim()) return customBase.trim().replace(/\/+$/, '')
-    return (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8081').replace(/\/+$/, '')
+    const fallbackUrl = import.meta.env.PROD ? '' : 'http://localhost:8081'
+    return (import.meta.env.VITE_API_BASE_URL || fallbackUrl).replace(/\/+$/, '')
   }
 
   private getApiKey(): string | null {
     const customKey = localStorage.getItem('hookforge_api_key')
     if (customKey && customKey.trim()) return customKey.trim()
+    if (import.meta.env.PROD) return null
     return import.meta.env.VITE_API_KEY || null
   }
 

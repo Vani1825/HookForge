@@ -1,9 +1,39 @@
 /**
- * Tests for configuration loader
+ * Tests for configuration loader and strict environment validation
  */
 
+import crypto from 'crypto';
 import { describe, it, expect } from 'vitest';
-import config from '../src/config/index.js';
+import config, {
+  loadConfig,
+  parseBoolean,
+  parseDatabaseSsl,
+  parseDuration,
+  parseNodeEnv,
+  parsePort,
+  parsePositiveSafeInt,
+} from '../src/config/index.js';
+
+const STRONG_KEY_B64 = crypto.randomBytes(32).toString('base64');
+
+function validProductionEnv(overrides = {}) {
+  return {
+    NODE_ENV: 'production',
+    PORT: '8080',
+    DATABASE_HOST: 'db.internal',
+    DATABASE_PORT: '5432',
+    DATABASE_USER: 'hookforge_app',
+    DATABASE_PASSWORD: 'StrongProdDbPassword!987',
+    DATABASE_NAME: 'hookforge_prod',
+    REDIS_ENABLED: 'true',
+    REDIS_HOST: 'redis.internal',
+    REDIS_PORT: '6379',
+    REDIS_PASSWORD: 'StrongProdRedisPassword!987',
+    WEBHOOK_SECRET_ENCRYPTION_KEY: STRONG_KEY_B64,
+    ALLOWED_ORIGINS: 'https://app.hookforge.example',
+    ...overrides,
+  };
+}
 
 describe('Configuration', () => {
   it('should have valid server configuration', () => {
@@ -93,5 +123,127 @@ describe('Configuration', () => {
     expect(Number.isSafeInteger(config.authCache.ttlMs)).toBe(true);
     expect(config.authCache.maxEntries).toBeGreaterThan(0);
     expect(Number.isSafeInteger(config.authCache.maxEntries)).toBe(true);
+  });
+});
+
+describe('Strict Configuration Parsers & Production Validation', () => {
+  it('parses ports strictly and rejects invalid or out-of-range values', () => {
+    expect(parsePort('8080', 3000, 'PORT')).toBe(8080);
+    expect(parsePort(undefined, 3000, 'PORT')).toBe(3000);
+    expect(() => parsePort('abc', 3000, 'PORT')).toThrow(/PORT/);
+    expect(() => parsePort('0', 3000, 'PORT')).toThrow(/PORT/);
+    expect(() => parsePort('70000', 3000, 'PORT')).toThrow(/PORT/);
+    expect(() => parsePort('80.5', 3000, 'PORT')).toThrow(/PORT/);
+  });
+
+  it('parses booleans strictly without silent fallback on garbage strings', () => {
+    expect(parseBoolean('true', false, 'FLAG')).toBe(true);
+    expect(parseBoolean('1', false, 'FLAG')).toBe(true);
+    expect(parseBoolean('false', true, 'FLAG')).toBe(false);
+    expect(parseBoolean('0', true, 'FLAG')).toBe(false);
+    expect(parseBoolean(undefined, true, 'FLAG')).toBe(true);
+    expect(() => parseBoolean('maybe', false, 'FLAG')).toThrow(/boolean/);
+  });
+
+  it('parses enums, integers, durations, and SSL modes strictly', () => {
+    expect(parseNodeEnv('PRODUCTION')).toBe('production');
+    expect(() => parseNodeEnv('producton')).toThrow(/NODE_ENV/);
+    expect(() => parsePositiveSafeInt('not-a-num', 10, 'POOL')).toThrow(/POOL/);
+    expect(() => parseDuration('invalid', { varName: 'RETRY' })).toThrow(/RETRY/);
+    expect(() => parseDuration('0s', { allowZero: false, varName: 'POLL' })).toThrow(/POLL/);
+    expect(parseDuration('0s', { allowZero: true, varName: 'BASE' })).toBe(0);
+    expect(parseDatabaseSsl('require')).toEqual({ rejectUnauthorized: true });
+    expect(parseDatabaseSsl('no-verify')).toEqual({ rejectUnauthorized: false });
+    expect(parseDatabaseSsl('false')).toBe(false);
+    expect(() => parseDatabaseSsl('invalid-ssl')).toThrow(/DATABASE_SSL/);
+  });
+
+  it('accepts a valid hardened production environment', () => {
+    const prodCfg = loadConfig(validProductionEnv());
+    expect(prodCfg.nodeEnv).toBe('production');
+    expect(prodCfg.ssrf.allowLocal).toBe(false);
+    expect(prodCfg.cors.allowedOrigins).toEqual(['https://app.hookforge.example']);
+  });
+
+  it('rejects missing, placeholder, committed-test, or zero-entropy encryption keys in production', () => {
+    expect(() =>
+      loadConfig(validProductionEnv({ WEBHOOK_SECRET_ENCRYPTION_KEY: '' }))
+    ).toThrow(/WEBHOOK_SECRET_ENCRYPTION_KEY/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          WEBHOOK_SECRET_ENCRYPTION_KEY: 'your-32-byte-base64-encryption-key-here',
+        })
+      )
+    ).toThrow(/WEBHOOK_SECRET_ENCRYPTION_KEY/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          WEBHOOK_SECRET_ENCRYPTION_KEY: 'xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A=',
+        })
+      )
+    ).toThrow(/committed test key/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          WEBHOOK_SECRET_ENCRYPTION_KEY: Buffer.alloc(32, 0).toString('base64'),
+        })
+      )
+    ).toThrow(/insufficient entropy/);
+  });
+
+  it('rejects missing or weak database credentials in production', () => {
+    expect(() =>
+      loadConfig(validProductionEnv({ DATABASE_PASSWORD: '' }))
+    ).toThrow(/DATABASE_PASSWORD/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ DATABASE_PASSWORD: 'webhooks' }))
+    ).toThrow(/weak or default/);
+
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://webhooks:webhooks@db.internal:5432/hookforge',
+        REDIS_ENABLED: 'false',
+        WEBHOOK_SECRET_ENCRYPTION_KEY: STRONG_KEY_B64,
+      })
+    ).toThrow(/weak or default/);
+  });
+
+  it('rejects missing or weak Redis password when Redis is enabled in production', () => {
+    expect(() =>
+      loadConfig(validProductionEnv({ REDIS_PASSWORD: '' }))
+    ).toThrow(/REDIS_PASSWORD/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ REDIS_PASSWORD: 'password' }))
+    ).toThrow(/weak or default/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ REDIS_ENABLED: 'false', REDIS_PASSWORD: '' }))
+    ).not.toThrow();
+  });
+
+  it('rejects wildcard CORS and SSRF_ALLOW_LOCAL in production', () => {
+    expect(() =>
+      loadConfig(validProductionEnv({ ALLOWED_ORIGINS: '*' }))
+    ).toThrow(/ALLOWED_ORIGINS/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ SSRF_ALLOW_LOCAL: 'true' }))
+    ).toThrow(/SSRF_ALLOW_LOCAL/);
+  });
+
+  it('rejects malformed WEBHOOK_SECRET_ENCRYPTION_KEY in development if explicitly set', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'development',
+        WEBHOOK_SECRET_ENCRYPTION_KEY: 'your-32-byte-base64-encryption-key-here',
+      })
+    ).toThrow(/Invalid encryption key/);
   });
 });

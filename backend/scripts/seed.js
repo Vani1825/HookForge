@@ -16,6 +16,7 @@
 import crypto from 'crypto';
 import pg from 'pg';
 import config from '../src/config/index.js';
+import { buildPoolConfig } from '../src/config/database.js';
 
 const { Pool } = pg;
 
@@ -35,13 +36,7 @@ export async function initDevTenant(options = {}) {
     throw new Error('Refusing to run development tenant initialization in production');
   }
 
-  const pool = options.pool || new Pool({
-    host: config.database.host,
-    port: config.database.port,
-    database: config.database.database,
-    user: config.database.user,
-    password: config.database.password,
-  });
+  const pool = options.pool || new Pool(buildPoolConfig(config.database));
 
   const client = await pool.connect();
 

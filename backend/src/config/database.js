@@ -9,24 +9,36 @@ import logger from '../utils/logger.js';
 
 const { Pool } = pg;
 
-// Create connection pool config (supports DATABASE_URL or individual host/port parameters)
-const poolConfig = process.env.DATABASE_URL
-  ? {
-      connectionString: process.env.DATABASE_URL,
-      max: config.database.poolMax,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
-    }
-  : {
-      host: config.database.host,
-      port: config.database.port,
-      database: config.database.database,
-      user: config.database.user,
-      password: config.database.password,
-      max: config.database.poolMax,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 10000,
+/**
+ * Build pg Pool configuration from validated config.database.
+ */
+export function buildPoolConfig(dbConfig = config.database) {
+  const base = {
+    max: dbConfig.poolMax,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  };
+  if (dbConfig.ssl) {
+    base.ssl = dbConfig.ssl;
+  }
+  if (dbConfig.url) {
+    return {
+      ...base,
+      connectionString: dbConfig.url,
     };
+  }
+  return {
+    ...base,
+    host: dbConfig.host,
+    port: dbConfig.port,
+    database: dbConfig.database,
+    user: dbConfig.user,
+    password: dbConfig.password,
+  };
+}
+
+// Create connection pool config (supports DATABASE_URL or individual host/port parameters)
+const poolConfig = buildPoolConfig(config.database);
 
 const pool = new Pool(poolConfig);
 

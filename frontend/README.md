@@ -68,7 +68,7 @@ The frontend strictly reflects the PostgreSQL schema (`migrations/V1__init.sql`)
 
 ### Prerequisites
 
-- Node.js >= 20
+- Node.js >= 22.13 (Node 24 LTS recommended)
 - npm >= 10
 
 ### 1. Installation

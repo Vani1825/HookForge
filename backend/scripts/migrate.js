@@ -8,18 +8,13 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../src/config/index.js';
+import { buildPoolConfig } from '../src/config/database.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const { Pool } = pg;
 
-const pool = new Pool({
-  host: config.database.host,
-  port: config.database.port,
-  database: config.database.database,
-  user: config.database.user,
-  password: config.database.password,
-});
+const pool = new Pool(buildPoolConfig(config.database));
 
 async function runMigrations() {
   const client = await pool.connect();

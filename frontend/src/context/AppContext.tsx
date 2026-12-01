@@ -126,12 +126,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [baseUrl, setBaseUrlState] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEY_BASE_URL)
     if (saved && saved.trim()) return saved.trim()
-    return import.meta.env.VITE_API_BASE_URL || 'http://localhost:8081'
+    return import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:8081')
   })
 
   const [apiKey, setApiKeyState] = useState<string>(() => {
     const saved = localStorage.getItem(STORAGE_KEY_API_KEY)
     if (saved && saved.trim()) return saved.trim()
+    if (import.meta.env.PROD) return ''
     return import.meta.env.VITE_API_KEY || ''
   })
 

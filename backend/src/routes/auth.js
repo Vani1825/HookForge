@@ -5,6 +5,7 @@
 
 import { Router } from 'express';
 import { body, param, validationResult } from 'express-validator';
+import config from '../config/index.js';
 import authService from '../services/auth/authService.js';
 import {
   requireSessionAuth,
@@ -23,7 +24,7 @@ import { ValidationError, ForbiddenError } from '../middleware/errorHandler.js';
 
 const router = Router();
 
-const isProduction = process.env.NODE_ENV === 'production';
+const isProduction = () => config.nodeEnv === 'production';
 
 /**
  * Standard cookie configuration
@@ -31,7 +32,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 function getCookieOptions(maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
   return {
     httpOnly: true,
-    secure: isProduction,
+    secure: isProduction(),
     sameSite: 'lax',
     path: '/',
     maxAge: maxAgeMs,
