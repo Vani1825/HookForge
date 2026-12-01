@@ -424,7 +424,7 @@ export async function getQueueMetrics(tenantId = null) {
     // Recent throughput rate query (attempts over past 5 minutes)
     const rateConditions = [...conditions];
     const rateParams = [...params];
-    rateConditions.push(`da.created_at >= NOW() - INTERVAL '5 minutes'`);
+    rateConditions.push(`da.started_at >= NOW() - INTERVAL '5 minutes'`);
     const rateWhere = `WHERE ${rateConditions.join(' AND ')}`;
 
     const rateQuery = `
