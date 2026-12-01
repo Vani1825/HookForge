@@ -1,9 +1,10 @@
 /**
- * JdbcApiKeyRepository - Multiple workspace API keys per tenant.
+ * JdbcApiKeyRepository - Multiple workspace API keys per tenant with revocation, rotation, and security auditing.
  */
 
 import { query } from '../../config/database.js';
 import logger from '../../utils/logger.js';
+import { recordRevokedKeyUsage } from '../../services/security/securityAlertService.js';
 
 /**
  * Create a new API key record for a tenant.
@@ -32,31 +33,70 @@ export async function createApiKey({ tenantId, name, keyPrefix, keyHash }, clien
 }
 
 /**
+ * Find API key by ID and tenantId.
+ * @param {string} keyId
+ * @param {string} tenantId
+ * @returns {Promise<Object|null>}
+ */
+export async function findKeyById(keyId, tenantId) {
+  const sql = `
+    SELECT id, tenant_id, name, key_prefix, created_at, last_used_at, revoked_at
+    FROM api_keys
+    WHERE id = $1 AND tenant_id = $2
+    LIMIT 1
+  `;
+  try {
+    const res = await query(sql, [keyId, tenantId]);
+    return res.rows[0] || null;
+  } catch (err) {
+    logger.error('Failed to find api key by id', { error: err.message, keyId, tenantId });
+    throw err;
+  }
+}
+
+/**
  * Find active API key by its SHA-256 hash.
+ * If key was revoked, detects and records a revoked-key security alert.
  * @param {string} keyHash
  * @returns {Promise<Object|null>}
  */
 export async function findActiveByKeyHash(keyHash) {
   const sql = `
-    SELECT ak.id, ak.tenant_id, ak.name, ak.key_prefix, ak.created_at, ak.last_used_at,
+    SELECT ak.id, ak.tenant_id, ak.name, ak.key_prefix, ak.created_at, ak.last_used_at, ak.revoked_at,
            t.name as tenant_name
     FROM api_keys ak
     JOIN tenants t ON ak.tenant_id = t.id
-    WHERE ak.key_hash = $1 AND ak.revoked_at IS NULL
+    WHERE ak.key_hash = $1
     LIMIT 1
   `;
   try {
     const res = await query(sql, [keyHash]);
     if (res.rows.length === 0) return null;
 
+    const row = res.rows[0];
+
+    // If key is revoked, reject authentication and trigger security alert
+    if (row.revoked_at) {
+      logger.warn('Authentication attempted with revoked API key', {
+        keyId: row.id,
+        tenantId: row.tenant_id,
+        keyName: row.name,
+      });
+      recordRevokedKeyUsage(row.tenant_id, {
+        keyId: row.id,
+        keyName: row.name,
+      }).catch(() => {});
+      return null;
+    }
+
     // Asynchronously update last_used_at
-    query('UPDATE api_keys SET last_used_at = NOW() WHERE id = $1', [res.rows[0].id]).catch(() => {});
+    query('UPDATE api_keys SET last_used_at = NOW() WHERE id = $1', [row.id]).catch(() => {});
 
     return {
-      id: res.rows[0].id,
-      tenantId: res.rows[0].tenant_id,
-      name: res.rows[0].name,
-      tenantName: res.rows[0].tenant_name,
+      id: row.id,
+      tenantId: row.tenant_id,
+      name: row.name,
+      tenantName: row.tenant_name,
     };
   } catch (err) {
     logger.error('Failed to find active api key by hash', { error: err.message });
@@ -107,9 +147,50 @@ export async function revokeApiKey(keyId, tenantId) {
   }
 }
 
+/**
+ * Rotate an existing API key.
+ * Revokes the old key and creates a replacement key with the same name.
+ * @param {Object} params
+ * @param {string} params.keyId - ID of key being rotated
+ * @param {string} params.tenantId
+ * @param {string} params.newKeyPrefix
+ * @param {string} params.newKeyHash
+ * @param {string} [params.name]
+ * @returns {Promise<Object>} The newly created API key record
+ */
+export async function rotateApiKey({ keyId, tenantId, newKeyPrefix, newKeyHash, name = null }) {
+  const existingKey = await findKeyById(keyId, tenantId);
+  if (!existingKey) {
+    throw new Error('API key to rotate not found');
+  }
+  if (existingKey.revoked_at) {
+    throw new Error('Cannot rotate an already revoked API key');
+  }
+
+  const effectiveName = name || existingKey.name;
+
+  // Revoke old key
+  await revokeApiKey(keyId, tenantId);
+
+  // Insert replacement key
+  const newKey = await createApiKey({
+    tenantId,
+    name: effectiveName,
+    keyPrefix: newKeyPrefix,
+    keyHash: newKeyHash,
+  });
+
+  return {
+    ...newKey,
+    previousKeyId: keyId,
+  };
+}
+
 export default {
   createApiKey,
+  findKeyById,
   findActiveByKeyHash,
   listByTenantId,
   revokeApiKey,
+  rotateApiKey,
 };

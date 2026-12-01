@@ -9,6 +9,8 @@
 import express from 'express';
 import { body, param, validationResult } from 'express-validator';
 import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
+import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
+import { recordAuditEvent, AUDIT_ACTIONS } from '../services/security/auditService.js';
 import endpointService from '../services/endpoint/endpointService.js';
 import logger from '../utils/logger.js';
 
@@ -40,6 +42,8 @@ function validateHttpUrlSyntax(val) {
 router.post(
   '/',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     body('url')
       .custom((val, { req }) => {
@@ -159,6 +163,17 @@ router.post(
         tenantId,
       });
 
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_CREATED,
+        resourceType: 'ENDPOINT',
+        resourceId: endpoint.id,
+        details: { url: endpoint.url, rateLimitRps: endpoint.rateLimitRps },
+      }).catch(() => {});
+
       const circuit = endpoint.circuitState ? endpoint.circuitState.toString() : 'CLOSED';
       res.status(201).json({
         id: endpoint.id,
@@ -207,7 +222,7 @@ router.post(
  * GET /endpoints
  * List all endpoints for the authenticated tenant.
  */
-router.get('/', apiKeyAuth, async (req, res, next) => {
+router.get('/', apiKeyAuth, enforceTenantIsolation, requirePermission(PERMISSIONS.ENDPOINTS_READ), async (req, res, next) => {
   try {
     const tenantId = req[TENANT_ID_ATTRIBUTE];
 
@@ -226,6 +241,8 @@ router.get('/', apiKeyAuth, async (req, res, next) => {
 router.get(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_READ),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
   ],
@@ -268,6 +285,8 @@ router.get(
 router.patch(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
@@ -389,6 +408,17 @@ router.patch(
         tenantId,
       });
 
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_UPDATED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+        details: { url: updated.url, active: updated.active },
+      }).catch(() => {});
+
       res.status(200).json(updated);
     } catch (error) {
       if (error.name === 'ValidationError' || error.type === 'validation_error' || error.statusCode === 400) {
@@ -410,6 +440,8 @@ router.patch(
 router.post(
   '/test',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     body('url')
       .optional()
@@ -489,6 +521,8 @@ router.post(
 router.post(
   '/:id/test',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('url')
@@ -564,6 +598,8 @@ router.post(
 router.post(
   '/:id/rotate-secret',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_WRITE),
   [
     param('id').isUUID().withMessage('Invalid endpoint ID'),
     body('gracePeriodSeconds')
@@ -608,6 +644,20 @@ router.post(
         tenantId,
       });
 
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_SECRET_ROTATED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+        details: { gracePeriodSeconds },
+        status: 'SUCCESS',
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch(() => {});
+
       res.status(200).json(rotated);
     } catch (error) {
       if (
@@ -632,6 +682,8 @@ router.post(
 router.delete(
   '/:id',
   apiKeyAuth,
+  enforceTenantIsolation,
+  requirePermission(PERMISSIONS.ENDPOINTS_DELETE),
   param('id').isUUID().withMessage('Invalid endpoint ID'),
   async (req, res, next) => {
     try {
@@ -658,6 +710,16 @@ router.delete(
         endpointId: id,
         tenantId,
       });
+
+      recordAuditEvent({
+        tenantId,
+        actorId: req.user?.id,
+        actorEmail: req.user?.email,
+        actorType: req.user ? 'USER' : 'API_KEY',
+        action: AUDIT_ACTIONS.ENDPOINT_DELETED,
+        resourceType: 'ENDPOINT',
+        resourceId: id,
+      }).catch(() => {});
 
       res.status(200).json({ success: true, id, message: 'Endpoint removed' });
     } catch (error) {

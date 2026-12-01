@@ -78,8 +78,107 @@ export async function findWorkspacesByUserId(userId, client = null) {
   }
 }
 
+/**
+ * List all member users in a specific tenant/workspace.
+ * @param {string} tenantId
+ * @returns {Promise<Array<Object>>}
+ */
+export async function findMembersByTenantId(tenantId) {
+  const sql = `
+    SELECT wm.id, wm.user_id, wm.tenant_id, wm.role, wm.created_at as joined_at,
+           u.full_name, u.email, u.status as user_status
+    FROM workspace_memberships wm
+    JOIN users u ON wm.user_id = u.id
+    WHERE wm.tenant_id = $1
+    ORDER BY
+      CASE wm.role
+        WHEN 'OWNER' THEN 1
+        WHEN 'ADMIN' THEN 2
+        WHEN 'DEVELOPER' THEN 3
+        WHEN 'MEMBER' THEN 3
+        WHEN 'VIEWER' THEN 4
+        ELSE 5
+      END,
+      wm.created_at ASC
+  `;
+  try {
+    const res = await query(sql, [tenantId]);
+    return res.rows;
+  } catch (err) {
+    logger.error('Failed to list workspace members', { error: err.message, tenantId });
+    throw err;
+  }
+}
+
+/**
+ * Update member role in workspace.
+ * @param {string} userId
+ * @param {string} tenantId
+ * @param {string} newRole
+ * @returns {Promise<Object|null>}
+ */
+export async function updateMembershipRole(userId, tenantId, newRole) {
+  const sql = `
+    UPDATE workspace_memberships
+    SET role = $1
+    WHERE user_id = $2 AND tenant_id = $3
+    RETURNING id, user_id, tenant_id, role, created_at
+  `;
+  try {
+    const res = await query(sql, [newRole, userId, tenantId]);
+    return res.rows[0] || null;
+  } catch (err) {
+    logger.error('Failed to update membership role', { error: err.message, userId, tenantId, newRole });
+    throw err;
+  }
+}
+
+/**
+ * Remove a member from a workspace.
+ * @param {string} userId
+ * @param {string} tenantId
+ * @returns {Promise<boolean>}
+ */
+export async function removeMembership(userId, tenantId) {
+  const sql = `
+    DELETE FROM workspace_memberships
+    WHERE user_id = $1 AND tenant_id = $2
+  `;
+  try {
+    const res = await query(sql, [userId, tenantId]);
+    return res.rowCount > 0;
+  } catch (err) {
+    logger.error('Failed to remove workspace membership', { error: err.message, userId, tenantId });
+    throw err;
+  }
+}
+
+/**
+ * Count how many OWNERs currently exist in a workspace.
+ * @param {string} tenantId
+ * @returns {Promise<number>}
+ */
+export async function countOwnersForTenant(tenantId) {
+  const sql = `
+    SELECT count(*)::int AS count
+    FROM workspace_memberships
+    WHERE tenant_id = $1 AND role = 'OWNER'
+  `;
+  try {
+    const res = await query(sql, [tenantId]);
+    return res.rows[0]?.count ?? 0;
+  } catch (err) {
+    logger.error('Failed to count workspace owners', { error: err.message, tenantId });
+    throw err;
+  }
+}
+
 export default {
   createMembership,
   findByUserAndTenant,
   findWorkspacesByUserId,
+  findMembersByTenantId,
+  updateMembershipRole,
+  removeMembership,
+  countOwnersForTenant,
 };

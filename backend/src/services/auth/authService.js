@@ -1,7 +1,7 @@
 /**
  * AuthService - Multi-tenant SaaS authentication and user account lifecycle.
  * Handles self-service registration, password hashing (bcrypt), session tokens,
- * workspace membership, password recovery, and email verification.
+ * workspace membership, RBAC, password recovery, and email verification.
  */
 
 import crypto from 'crypto';
@@ -19,12 +19,12 @@ import workspaceMembershipRepository from '../../repositories/jdbc/workspaceMemb
 import sessionRepository from '../../repositories/jdbc/sessionRepository.js';
 import apiKeyRepository from '../../repositories/jdbc/apiKeyRepository.js';
 import tokenRepository from '../../repositories/jdbc/tokenRepository.js';
-import { invalidateCache } from '../../repositories/jdbc/tenantRepository.js';
+import { recordAuditEvent, AUDIT_ACTIONS } from '../security/auditService.js';
+import { recordFailedLogin, recordPrivilegeChangeAlert } from '../security/securityAlertService.js';
 
 const BCRYPT_SALT_ROUNDS = 10;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
-const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
  * Hash raw token using SHA-256.
@@ -102,7 +102,7 @@ export async function register({ fullName, email, password, workspaceName }) {
     );
     const user = userRes.rows[0];
 
-    // 2. Generate Initial API Key
+    // 2. Generate raw API key and hash
     const { rawApiKey, keyPrefix, keyHash } = generateApiKey();
 
     // 3. Create Tenant (Workspace)
@@ -114,7 +114,7 @@ export async function register({ fullName, email, password, workspaceName }) {
     );
     const tenant = tenantRes.rows[0];
 
-    // 4. Create Workspace Membership (Role: OWNER)
+    // 4. Create Workspace Membership as OWNER
     await client.query(
       `INSERT INTO workspace_memberships (user_id, tenant_id, role, created_at)
        VALUES ($1, $2, 'OWNER', NOW())`,
@@ -146,6 +146,17 @@ export async function register({ fullName, email, password, workspaceName }) {
       tenantId: tenant.id,
       email: normalizedEmail,
     });
+
+    recordAuditEvent({
+      tenantId: tenant.id,
+      actorId: user.id,
+      actorEmail: user.email,
+      actorType: 'USER',
+      action: 'USER_REGISTERED',
+      resourceType: 'WORKSPACE',
+      resourceId: tenant.id,
+      details: { workspaceName: tenant.name },
+    }).catch(() => {});
 
     return {
       user: {
@@ -188,9 +199,10 @@ export async function register({ fullName, email, password, workspaceName }) {
  * @param {Object} credentials
  * @param {string} credentials.email
  * @param {string} credentials.password
+ * @param {string} [credentials.ip]
  * @returns {Promise<Object>}
  */
-export async function login({ email, password }) {
+export async function login({ email, password, ip = null }) {
   if (!email || !password) {
     throw new ValidationError('Email and password are required');
   }
@@ -199,12 +211,45 @@ export async function login({ email, password }) {
   const user = await userRepository.findByEmail(normalizedEmail);
 
   if (!user || user.status === 'SUSPENDED') {
-    // Generic error message to prevent account enumeration
+    // Record failed login for anomaly detection
+    const workspaces = user ? await workspaceMembershipRepository.findWorkspacesByUserId(user.id).catch(() => []) : [];
+    const tenantId = workspaces[0]?.id;
+    if (tenantId) {
+      recordFailedLogin(tenantId, { email: normalizedEmail, ip }).catch(() => {});
+      recordAuditEvent({
+        tenantId,
+        actorEmail: normalizedEmail,
+        actorType: 'USER',
+        action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED,
+        resourceType: 'SESSION',
+        status: 'FAILURE',
+        details: { reason: 'User not found or suspended' },
+        ipAddress: ip,
+      }).catch(() => {});
+    }
+
     throw new UnauthorizedError('Invalid email or password');
   }
 
   const passwordValid = await bcrypt.compare(password, user.password_hash);
   if (!passwordValid) {
+    const workspaces = await workspaceMembershipRepository.findWorkspacesByUserId(user.id).catch(() => []);
+    const tenantId = workspaces[0]?.id;
+    if (tenantId) {
+      recordFailedLogin(tenantId, { email: normalizedEmail, ip }).catch(() => {});
+      recordAuditEvent({
+        tenantId,
+        actorId: user.id,
+        actorEmail: normalizedEmail,
+        actorType: 'USER',
+        action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED,
+        resourceType: 'SESSION',
+        status: 'FAILURE',
+        details: { reason: 'Invalid password' },
+        ipAddress: ip,
+      }).catch(() => {});
+    }
+
     throw new UnauthorizedError('Invalid email or password');
   }
 
@@ -224,6 +269,19 @@ export async function login({ email, password }) {
   });
 
   logger.info('User logged in successfully', { userId: user.id, email: normalizedEmail });
+
+  if (currentWorkspace?.id) {
+    recordAuditEvent({
+      tenantId: currentWorkspace.id,
+      actorId: user.id,
+      actorEmail: normalizedEmail,
+      actorType: 'USER',
+      action: AUDIT_ACTIONS.AUTH_LOGIN_SUCCESS,
+      resourceType: 'SESSION',
+      status: 'SUCCESS',
+      ipAddress: ip,
+    }).catch(() => {});
+  }
 
   return {
     user: {
@@ -253,11 +311,23 @@ export async function login({ email, password }) {
 /**
  * Logout - revokes active browser session.
  * @param {string} sessionToken
+ * @param {string} [tenantId]
  * @returns {Promise<boolean>}
  */
-export async function logout(sessionToken) {
+export async function logout(sessionToken, tenantId = null) {
   if (!sessionToken) return false;
   const sessionTokenHash = hashToken(sessionToken);
+
+  if (tenantId) {
+    recordAuditEvent({
+      tenantId,
+      actorType: 'USER',
+      action: AUDIT_ACTIONS.AUTH_LOGOUT,
+      resourceType: 'SESSION',
+      status: 'SUCCESS',
+    }).catch(() => {});
+  }
+
   return await sessionRepository.revokeSession(sessionTokenHash);
 }
 
@@ -319,21 +389,24 @@ export async function getMe(sessionToken, requestedTenantId = null) {
 }
 
 /**
- * Request password recovery token.
- * Generic response always returned to prevent email enumeration.
+ * Request password recovery email / token.
+ *
  * @param {string} email
- * @returns {Promise<{ message: string, token?: string }>}
+ * @returns {Promise<{ message: string, resetToken?: string }>}
  */
 export async function requestPasswordReset(email) {
-  if (!email || typeof email !== 'string') {
-    throw new ValidationError('Email is required');
+  if (!email || !email.includes('@')) {
+    throw new ValidationError('Valid email is required');
   }
+
   const normalizedEmail = email.trim().toLowerCase();
   const user = await userRepository.findByEmail(normalizedEmail);
 
-  if (!user) {
-    // Return standard generic success message
-    return { message: 'If an account exists with this email, recovery instructions have been prepared.' };
+  // Return generic confirmation to prevent user enumeration
+  if (!user || user.status === 'SUSPENDED') {
+    return {
+      message: 'If an account exists with this email, password recovery instructions have been sent.',
+    };
   }
 
   const rawToken = generateSecureToken(32);
@@ -348,16 +421,15 @@ export async function requestPasswordReset(email) {
 
   logger.info('Password reset token generated', { userId: user.id });
 
-  // In development/test mode, expose token for automated verification
-  const isDev = process.env.NODE_ENV !== 'production';
   return {
-    message: 'If an account exists with this email, recovery instructions have been prepared.',
-    ...(isDev ? { token: rawToken } : {}),
+    message: 'If an account exists with this email, password recovery instructions have been sent.',
+    resetToken: process.env.NODE_ENV !== 'production' ? rawToken : undefined,
   };
 }
 
 /**
- * Reset password using valid recovery token.
+ * Complete password reset using token.
+ *
  * @param {string} token
  * @param {string} newPassword
  * @returns {Promise<boolean>}
@@ -371,12 +443,12 @@ export async function resetPassword(token, newPassword) {
   const record = await tokenRepository.findValidPasswordResetToken(tokenHash);
 
   if (!record) {
-    throw new ValidationError('Password reset link is invalid or has expired');
+    throw new UnauthorizedError('Password reset link is invalid or has expired');
   }
 
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
   await userRepository.updatePassword(record.user_id, passwordHash);
-  await tokenRepository.markPasswordResetTokenUsed(tokenHash);
+  await tokenRepository.markPasswordResetTokenUsed(record.id);
 
   // Security measure: invalidate all active sessions across devices
   await sessionRepository.revokeAllUserSessions(record.user_id);
@@ -391,9 +463,10 @@ export async function resetPassword(token, newPassword) {
  *
  * @param {string} tenantId
  * @param {string} name
+ * @param {Object} [actor] - { userId, email }
  * @returns {Promise<Object>}
  */
-export async function createApiKeyForTenant(tenantId, name = 'API Key') {
+export async function createApiKeyForTenant(tenantId, name = 'API Key', actor = {}) {
   if (!tenantId) {
     throw new ValidationError('tenantId is required');
   }
@@ -406,6 +479,17 @@ export async function createApiKeyForTenant(tenantId, name = 'API Key') {
     keyHash,
   });
 
+  recordAuditEvent({
+    tenantId,
+    actorId: actor.userId,
+    actorEmail: actor.email,
+    actorType: 'USER',
+    action: AUDIT_ACTIONS.API_KEY_CREATED,
+    resourceType: 'API_KEY',
+    resourceId: created.id,
+    details: { name: created.name, keyPrefix },
+  }).catch(() => {});
+
   return {
     id: created.id,
     tenantId: created.tenant_id,
@@ -413,6 +497,52 @@ export async function createApiKeyForTenant(tenantId, name = 'API Key') {
     keyPrefix: created.key_prefix,
     rawApiKey, // Revealed only once upon generation
     createdAt: created.created_at,
+  };
+}
+
+/**
+ * Rotate an existing API key for a workspace.
+ * Atomically revokes the old key and creates a replacement key with the same name.
+ *
+ * @param {string} keyId
+ * @param {string} tenantId
+ * @param {string} [name]
+ * @param {Object} [actor]
+ * @returns {Promise<Object>}
+ */
+export async function rotateApiKeyForTenant(keyId, tenantId, name = null, actor = {}) {
+  if (!keyId || !tenantId) {
+    throw new ValidationError('keyId and tenantId are required');
+  }
+
+  const { rawApiKey, keyPrefix, keyHash } = generateApiKey();
+  const rotated = await apiKeyRepository.rotateApiKey({
+    keyId,
+    tenantId,
+    newKeyPrefix: keyPrefix,
+    newKeyHash: keyHash,
+    name,
+  });
+
+  recordAuditEvent({
+    tenantId,
+    actorId: actor.userId,
+    actorEmail: actor.email,
+    actorType: 'USER',
+    action: AUDIT_ACTIONS.API_KEY_ROTATED,
+    resourceType: 'API_KEY',
+    resourceId: rotated.id,
+    details: { name: rotated.name, previousKeyId: keyId, newKeyPrefix: keyPrefix },
+  }).catch(() => {});
+
+  return {
+    id: rotated.id,
+    tenantId: rotated.tenant_id,
+    name: rotated.name,
+    keyPrefix: rotated.key_prefix,
+    rawApiKey, // Revealed only once upon rotation
+    createdAt: rotated.created_at,
+    previousKeyId: rotated.previousKeyId,
   };
 }
 
@@ -430,12 +560,192 @@ export async function listApiKeysForTenant(tenantId) {
  * Revoke an API key.
  * @param {string} keyId
  * @param {string} tenantId
+ * @param {Object} [actor]
  * @returns {Promise<boolean>}
  */
-export async function revokeApiKeyForTenant(keyId, tenantId) {
+export async function revokeApiKeyForTenant(keyId, tenantId, actor = {}) {
   if (!keyId || !tenantId) throw new ValidationError('keyId and tenantId are required');
   const revoked = await apiKeyRepository.revokeApiKey(keyId, tenantId);
+
+  if (revoked) {
+    recordAuditEvent({
+      tenantId,
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorType: 'USER',
+      action: AUDIT_ACTIONS.API_KEY_REVOKED,
+      resourceType: 'API_KEY',
+      resourceId: keyId,
+    }).catch(() => {});
+  }
+
   return revoked;
+}
+
+/**
+ * List all members of a workspace.
+ * @param {string} tenantId
+ * @returns {Promise<Array<Object>>}
+ */
+export async function listMembersForTenant(tenantId) {
+  if (!tenantId) throw new ValidationError('tenantId is required');
+  return await workspaceMembershipRepository.findMembersByTenantId(tenantId);
+}
+
+/**
+ * Invite or add a member to a workspace.
+ * @param {Object} params
+ * @param {string} params.tenantId
+ * @param {string} params.email
+ * @param {string} [params.role='DEVELOPER']
+ * @param {Object} [params.actor]
+ * @returns {Promise<Object>}
+ */
+export async function inviteMemberToTenant({ tenantId, email, role = 'DEVELOPER', actor = {} }) {
+  if (!tenantId || !email) throw new ValidationError('tenantId and email are required');
+  const normalizedEmail = email.trim().toLowerCase();
+  let user = await userRepository.findByEmail(normalizedEmail);
+
+  if (!user) {
+    const temporaryPassword = generateSecureToken(16);
+    const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_SALT_ROUNDS);
+    user = await userRepository.createUser({
+      fullName: normalizedEmail.split('@')[0],
+      email: normalizedEmail,
+      passwordHash,
+      status: 'PENDING_VERIFICATION',
+    });
+  }
+
+  const membership = await workspaceMembershipRepository.createMembership({
+    userId: user.id,
+    tenantId,
+    role,
+  });
+
+  recordAuditEvent({
+    tenantId,
+    actorId: actor.userId,
+    actorEmail: actor.email,
+    actorType: 'USER',
+    action: AUDIT_ACTIONS.MEMBER_INVITED,
+    resourceType: 'MEMBERSHIP',
+    resourceId: membership.id,
+    details: { invitedEmail: normalizedEmail, role },
+  }).catch(() => {});
+
+  if (role === 'OWNER' || role === 'ADMIN') {
+    recordPrivilegeChangeAlert(tenantId, {
+      actorEmail: actor.email,
+      targetEmail: normalizedEmail,
+      oldRole: 'NONE',
+      newRole: role,
+    }).catch(() => {});
+  }
+
+  return {
+    ...membership,
+    user: {
+      id: user.id,
+      fullName: user.full_name,
+      email: user.email,
+      status: user.status,
+    },
+  };
+}
+
+/**
+ * Update member role in a workspace.
+ * @param {Object} params
+ * @param {string} params.tenantId
+ * @param {string} params.memberUserId
+ * @param {string} params.newRole
+ * @param {Object} [params.actor]
+ * @returns {Promise<Object>}
+ */
+export async function updateMemberRoleInTenant({ tenantId, memberUserId, newRole, actor = {} }) {
+  if (!tenantId || !memberUserId || !newRole) {
+    throw new ValidationError('tenantId, memberUserId, and newRole are required');
+  }
+
+  const existing = await workspaceMembershipRepository.findByUserAndTenant(memberUserId, tenantId);
+  if (!existing) {
+    throw new NotFoundError('Member not found in this workspace');
+  }
+
+  if (existing.role === 'OWNER' && newRole !== 'OWNER') {
+    const ownerCount = await workspaceMembershipRepository.countOwnersForTenant(tenantId);
+    if (ownerCount <= 1) {
+      throw new ValidationError('Cannot demote the only workspace Owner');
+    }
+  }
+
+  const updated = await workspaceMembershipRepository.updateMembershipRole(memberUserId, tenantId, newRole);
+
+  recordAuditEvent({
+    tenantId,
+    actorId: actor.userId,
+    actorEmail: actor.email,
+    actorType: 'USER',
+    action: AUDIT_ACTIONS.MEMBER_ROLE_UPDATED,
+    resourceType: 'MEMBERSHIP',
+    resourceId: updated.id,
+    details: { memberUserId, oldRole: existing.role, newRole },
+  }).catch(() => {});
+
+  if (newRole === 'OWNER' || newRole === 'ADMIN') {
+    recordPrivilegeChangeAlert(tenantId, {
+      actorEmail: actor.email,
+      targetEmail: existing.workspace_name,
+      oldRole: existing.role,
+      newRole,
+    }).catch(() => {});
+  }
+
+  return updated;
+}
+
+/**
+ * Remove member from a workspace.
+ * @param {Object} params
+ * @param {string} params.tenantId
+ * @param {string} params.memberUserId
+ * @param {Object} [params.actor]
+ * @returns {Promise<boolean>}
+ */
+export async function removeMemberFromTenant({ tenantId, memberUserId, actor = {} }) {
+  if (!tenantId || !memberUserId) {
+    throw new ValidationError('tenantId and memberUserId are required');
+  }
+
+  const existing = await workspaceMembershipRepository.findByUserAndTenant(memberUserId, tenantId);
+  if (!existing) {
+    throw new NotFoundError('Member not found in this workspace');
+  }
+
+  if (existing.role === 'OWNER') {
+    const ownerCount = await workspaceMembershipRepository.countOwnersForTenant(tenantId);
+    if (ownerCount <= 1) {
+      throw new ValidationError('Cannot remove the only workspace Owner');
+    }
+  }
+
+  const removed = await workspaceMembershipRepository.removeMembership(memberUserId, tenantId);
+
+  if (removed) {
+    recordAuditEvent({
+      tenantId,
+      actorId: actor.userId,
+      actorEmail: actor.email,
+      actorType: 'USER',
+      action: AUDIT_ACTIONS.MEMBER_REMOVED,
+      resourceType: 'MEMBERSHIP',
+      resourceId: existing.id,
+      details: { memberUserId, removedRole: existing.role },
+    }).catch(() => {});
+  }
+
+  return removed;
 }
 
 export default {
@@ -446,8 +756,11 @@ export default {
   requestPasswordReset,
   resetPassword,
   createApiKeyForTenant,
+  rotateApiKeyForTenant,
   listApiKeysForTenant,
   revokeApiKeyForTenant,
-  generateApiKey,
-  hashToken,
+  listMembersForTenant,
+  inviteMemberToTenant,
+  updateMemberRoleInTenant,
+  removeMemberFromTenant,
 };
