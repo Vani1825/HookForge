@@ -56,7 +56,15 @@ export const DeadLettersPage: React.FC = () => {
   }, [service])
 
   useEffect(() => {
-    loadDeadLetters()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadDeadLetters()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadDeadLetters, mode])
 
   const handleInspect = async (del: Delivery) => {

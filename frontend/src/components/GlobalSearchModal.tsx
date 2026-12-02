@@ -42,13 +42,21 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
 
   // Focus input when opened and reset query
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return
+    let isMounted = true
+    const resetModal = async () => {
+      await Promise.resolve()
+      if (!isMounted) return
       setQuery('')
       setEndpoints([])
       setEvents([])
       setDeliveries([])
       setSelectedIndex(0)
       setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    void resetModal()
+    return () => {
+      isMounted = false
     }
   }, [isOpen])
 

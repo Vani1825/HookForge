@@ -68,17 +68,62 @@ export interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined | null>
 }
 
+import { STORAGE_KEY_BASE_URL } from '../utils/appMode'
+
+const DEFAULT_DEV_BASE_URL = 'http://localhost:8081'
+
 class ApiClient {
+  private runtimeBaseUrl: string | null = null
+  private runtimeApiKey: string | null = null
+  private unauthorizedListeners = new Set<() => void>()
+
+  public setRuntimeBaseUrl(url: string | null): void {
+    const trimmed = url?.trim() || ''
+    this.runtimeBaseUrl = trimmed ? trimmed.replace(/\/+$/, '') : null
+  }
+
+  public setRuntimeApiKey(key: string | null): void {
+    const trimmed = key?.trim() || ''
+    this.runtimeApiKey = trimmed || null
+  }
+
+  public clearAuthCredentials(): void {
+    this.runtimeApiKey = null
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('hookforge_session_token')
+      window.localStorage.removeItem('hookforge_api_key')
+      window.localStorage.removeItem('hookforge_workspace_id')
+    }
+  }
+
+  public onUnauthorized(listener: () => void): () => void {
+    this.unauthorizedListeners.add(listener)
+    return () => {
+      this.unauthorizedListeners.delete(listener)
+    }
+  }
+
+  private notifyUnauthorized(): void {
+    this.unauthorizedListeners.forEach((listener) => {
+      try {
+        listener()
+      } catch {
+        // Isolate subscriber errors
+      }
+    })
+  }
+
   private getBaseUrl(): string {
-    const customBase = localStorage.getItem('hookforge_api_base_url')
+    if (this.runtimeBaseUrl) return this.runtimeBaseUrl
+    const customBase =
+      typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY_BASE_URL) : null
     if (customBase && customBase.trim()) return customBase.trim().replace(/\/+$/, '')
-    const fallbackUrl = import.meta.env.PROD ? '' : 'http://localhost:8081'
+    const fallbackUrl = import.meta.env.PROD ? '' : DEFAULT_DEV_BASE_URL
     return (import.meta.env.VITE_API_BASE_URL || fallbackUrl).replace(/\/+$/, '')
   }
 
   private getApiKey(): string | null {
-    const customKey = localStorage.getItem('hookforge_api_key')
-    if (customKey && customKey.trim()) return customKey.trim()
+    if (this.runtimeApiKey) return this.runtimeApiKey
     if (import.meta.env.PROD) return null
     return import.meta.env.VITE_API_KEY || null
   }
@@ -117,25 +162,19 @@ class ApiClient {
     }
 
     const isPublicAuthRoute =
-      cleanEndpoint.startsWith('/auth/login') || cleanEndpoint.startsWith('/auth/register')
+      cleanEndpoint.startsWith('/auth/login') ||
+      cleanEndpoint.startsWith('/auth/register') ||
+      cleanEndpoint.startsWith('/auth/logout')
 
     if (!isPublicAuthRoute) {
       const apiKey = this.getApiKey()
       if (apiKey) {
         headers['X-Api-Key'] = apiKey
-        // Also provide standard Bearer authorization header if preferred
         headers['Authorization'] = `Bearer ${apiKey}`
       }
 
-      const sessionToken = localStorage.getItem('hookforge_session_token')
-      if (sessionToken) {
-        headers['X-Session-Token'] = sessionToken
-        if (!apiKey) {
-          headers['Authorization'] = `Session ${sessionToken}`
-        }
-      }
-
-      const currentWorkspaceId = localStorage.getItem('hookforge_workspace_id')
+      const currentWorkspaceId =
+        typeof window !== 'undefined' ? window.localStorage.getItem('hookforge_workspace_id') : null
       if (currentWorkspaceId) {
         headers['X-Tenant-Id'] = currentWorkspaceId
       }
@@ -169,12 +208,15 @@ class ApiClient {
       if (!response.ok) {
         let errorMessage: string
 
-        if (typeof data === 'object' && data !== null) {
+        if (response.status >= 500) {
+          errorMessage = 'Server error occurred while processing your request. Please try again.'
+        } else if (typeof data === 'object' && data !== null) {
           const obj = data as Record<string, unknown>
           if (typeof obj.error === 'string' && obj.error.trim()) {
-            errorMessage = typeof obj.message === 'string' && obj.message.trim()
-              ? `${obj.error}: ${obj.message}`
-              : obj.error
+            errorMessage =
+              typeof obj.message === 'string' && obj.message.trim()
+                ? `${obj.error}: ${obj.message}`
+                : obj.error
           } else if (typeof obj.error === 'object' && obj.error !== null) {
             const nested = obj.error as Record<string, unknown>
             if (typeof nested.message === 'string' && nested.message.trim()) {
@@ -182,30 +224,34 @@ class ApiClient {
             } else if (typeof nested.type === 'string') {
               errorMessage = `Error type: ${nested.type}`
             } else {
-              try {
-                errorMessage = JSON.stringify(obj.error)
-              } catch {
-                errorMessage = `Request failed with status ${response.status}`
-              }
+              errorMessage = `Request failed with status ${response.status}`
             }
           } else if (typeof obj.message === 'string' && obj.message.trim()) {
             errorMessage = obj.message
           } else {
             errorMessage = `Request failed with status ${response.status}`
           }
-        } else if (typeof data === 'string' && data.trim()) {
-          errorMessage = data
+        } else if (typeof data === 'string' && data.trim() && !/<[a-z][\s\S]*>/i.test(data)) {
+          errorMessage = data.trim()
         } else {
           errorMessage = `Request failed with status ${response.status}`
         }
 
-        // Add contextual hints for common HTTP status codes
         if (response.status === 401) {
-          errorMessage = `${errorMessage} (Missing or invalid Tenant API Key. Verify settings in Platform Settings).`
+          if (!isPublicAuthRoute) {
+            this.clearAuthCredentials()
+            this.notifyUnauthorized()
+            errorMessage = `${errorMessage} (Session expired or authentication required. Please sign in again.)`
+          }
         } else if (response.status === 403) {
-          errorMessage = `${errorMessage} (Tenant lacks permission to access this resource).`
+          errorMessage = `${errorMessage} (Insufficient permissions to access this workspace resource.)`
         } else if (response.status === 404) {
-          errorMessage = `${errorMessage} (Resource path not found on backend).`
+          errorMessage = `${errorMessage} (Resource path not found on backend.)`
+        } else if (response.status === 429) {
+          const retryAfter = response.headers.get('retry-after')
+          errorMessage = retryAfter
+            ? `Rate limit exceeded. Retry after ${retryAfter}s.`
+            : 'Rate limit exceeded. Please wait before retrying.'
         }
 
         throw new ApiError(errorMessage, response.status, data)

@@ -48,16 +48,26 @@ export const ScheduleDeliveryModal: React.FC<ScheduleDeliveryModalProps> = ({
   }, [isOpen, service, initialEndpointId, selectedEndpointId])
 
   // Initialize form only when opening
+  const formatLocalDateTimeInput = (date: Date): string => {
+    const year = date.getFullYear()
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const day = String(date.getDate()).padStart(2, '0')
+    const hours = String(date.getHours()).padStart(2, '0')
+    const minutes = String(date.getMinutes()).padStart(2, '0')
+    return `${year}-${month}-${day}T${hours}:${minutes}`
+  }
+
+  const [minDateTime, setMinDateTime] = useState<string>(() =>
+    formatLocalDateTimeInput(new Date(Date.now() + 60 * 1000))
+  )
+
   const prevOpenRef = useRef(false)
   useEffect(() => {
     if (isOpen && !prevOpenRef.current) {
-      const defaultDate = new Date(Date.now() + 10 * 60 * 1000)
-      const year = defaultDate.getFullYear()
-      const month = String(defaultDate.getMonth() + 1).padStart(2, '0')
-      const day = String(defaultDate.getDate()).padStart(2, '0')
-      const hours = String(defaultDate.getHours()).padStart(2, '0')
-      const minutes = String(defaultDate.getMinutes()).padStart(2, '0')
-      setScheduledAt(`${year}-${month}-${day}T${hours}:${minutes}`)
+      const nowMs = Date.now()
+      const defaultDate = new Date(nowMs + 10 * 60 * 1000)
+      setMinDateTime(formatLocalDateTimeInput(new Date(nowMs + 60 * 1000)))
+      setScheduledAt(formatLocalDateTimeInput(defaultDate))
       setError(null)
       setStep('form')
     }
@@ -65,16 +75,6 @@ export const ScheduleDeliveryModal: React.FC<ScheduleDeliveryModalProps> = ({
   }, [isOpen])
 
   if (!isOpen) return null
-
-  const getMinDateTime = (): string => {
-    const now = new Date(Date.now() + 60 * 1000) // At least 1 minute ahead
-    const year = now.getFullYear()
-    const month = String(now.getMonth() + 1).padStart(2, '0')
-    const day = String(now.getDate()).padStart(2, '0')
-    const hours = String(now.getHours()).padStart(2, '0')
-    const minutes = String(now.getMinutes()).padStart(2, '0')
-    return `${year}-${month}-${day}T${hours}:${minutes}`
-  }
 
   const handleProceedToReview = (e: React.FormEvent) => {
     e.preventDefault()
@@ -257,7 +257,7 @@ export const ScheduleDeliveryModal: React.FC<ScheduleDeliveryModalProps> = ({
                 <input
                   id="schedule-datetime-input"
                   type="datetime-local"
-                  min={getMinDateTime()}
+                  min={minDateTime}
                   value={scheduledAt}
                   onChange={(e) => setScheduledAt(e.target.value)}
                   className="w-full text-xs bg-[#F7F6F2] border border-[#E7E8EC] rounded-lg px-3 py-2 text-[#202938] focus:outline-none focus:ring-1 focus:ring-[#5277D9]"

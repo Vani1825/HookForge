@@ -35,6 +35,8 @@ import {
   truncateId,
   formatStatusCode,
   copyToClipboard,
+  isLocalDateRangeInvalid,
+  toLocalDateBoundaryIso,
 } from '../utils/formatters'
 import { useDebounce } from '../hooks/useDebounce'
 import type { Delivery, Endpoint, PaginationMeta, BulkReplayResult, DeliveryState } from '../types'
@@ -115,11 +117,7 @@ export const DeliveriesPage: React.FC = () => {
   const hasLoadedOnceRef = useRef(false)
 
   // Validation checks
-  const isDateRangeInvalid = Boolean(
-    createdAfterFilter &&
-      createdBeforeFilter &&
-      new Date(createdAfterFilter).getTime() > new Date(createdBeforeFilter).getTime()
-  )
+  const isDateRangeInvalid = isLocalDateRangeInvalid(createdAfterFilter, createdBeforeFilter)
 
   const isAttemptRangeInvalid = Boolean(
     minAttemptsFilter !== '' &&
@@ -132,27 +130,6 @@ export const DeliveriesPage: React.FC = () => {
     service.getEndpoints().then(setEndpoints).catch(() => setEndpoints([]))
   }, [service, mode])
 
-  // Clear selections on filter/pagination change
-  useEffect(() => {
-    setSelectedIds([])
-  }, [
-    page,
-    pageSize,
-    stateFilter,
-    endpointFilter,
-    eventFilter,
-    eventTypeFilter,
-    createdAfterFilter,
-    createdBeforeFilter,
-    statusCodeFilter,
-    attemptCountFilter,
-    minAttemptsFilter,
-    maxAttemptsFilter,
-    sortBy,
-    sortOrder,
-    searchQuery,
-  ])
-
   // Declarative single data-loading effect: handles pagination, filters, debounce, refresh, and mode
   useEffect(() => {
     if (isDateRangeInvalid || isAttemptRangeInvalid) {
@@ -160,14 +137,8 @@ export const DeliveriesPage: React.FC = () => {
     }
 
     let isCancelled = false
+    let settled = false
     const reqId = ++latestRequestIdRef.current
-
-    setError(null)
-    if (!hasLoadedOnceRef.current) {
-      setIsLoading(true)
-    } else {
-      setIsFetching(true)
-    }
 
     const queryParams: Record<string, string | number> = {
       page,
@@ -185,25 +156,13 @@ export const DeliveriesPage: React.FC = () => {
       queryParams.event_type = eventTypeFilter.trim()
     }
 
-    if (createdAfterFilter) {
-      const afterDate = new Date(
-        createdAfterFilter.includes('T')
-          ? createdAfterFilter
-          : `${createdAfterFilter}T00:00:00.000Z`
-      )
-      if (!isNaN(afterDate.getTime())) {
-        queryParams.created_after = afterDate.toISOString()
-      }
+    const afterIso = toLocalDateBoundaryIso(createdAfterFilter, 'start')
+    if (afterIso) {
+      queryParams.created_after = afterIso
     }
-    if (createdBeforeFilter) {
-      const beforeDate = new Date(
-        createdBeforeFilter.includes('T')
-          ? createdBeforeFilter
-          : `${createdBeforeFilter}T23:59:59.999Z`
-      )
-      if (!isNaN(beforeDate.getTime())) {
-        queryParams.created_before = beforeDate.toISOString()
-      }
+    const beforeIso = toLocalDateBoundaryIso(createdBeforeFilter, 'end')
+    if (beforeIso) {
+      queryParams.created_before = beforeIso
     }
 
     if (statusCodeFilter.trim()) {
@@ -241,10 +200,24 @@ export const DeliveriesPage: React.FC = () => {
       queryParams.q = debouncedSearchQuery.trim()
     }
 
-    service
-      .getDeliveries(queryParams)
+    const fetchPromise = service.getDeliveries(queryParams)
+
+    void Promise.resolve().then(() => {
+      if (settled || isCancelled || reqId !== latestRequestIdRef.current) return
+      setSelectedIds([])
+      setError(null)
+      if (!hasLoadedOnceRef.current) {
+        setIsLoading(true)
+      } else {
+        setIsFetching(true)
+      }
+    })
+
+    fetchPromise
       .then((res) => {
         if (isCancelled || reqId !== latestRequestIdRef.current) return
+        setSelectedIds([])
+        setError(null)
         setDeliveries(res.data || res)
         if (res.pagination) {
           setPagination(res.pagination)
@@ -256,6 +229,7 @@ export const DeliveriesPage: React.FC = () => {
         setError(msg)
       })
       .finally(() => {
+        settled = true
         if (!isCancelled && reqId === latestRequestIdRef.current) {
           hasLoadedOnceRef.current = true
           setIsLoading(false)

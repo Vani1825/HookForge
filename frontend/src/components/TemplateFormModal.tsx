@@ -1,14 +1,14 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { Modal } from './ui/Modal'
 import { Input } from './ui/Input'
 import { Button } from './ui/Button'
+import { RetryPolicyConfigForm } from './RetryPolicyConfigForm'
 import {
-  RetryPolicyConfigForm,
   DEFAULT_RETRY_FORM_DATA,
   validateRetryPolicyForm,
   type RetryPolicyFormData,
   type RetryPolicyFormErrors,
-} from './RetryPolicyConfigForm'
+} from '../utils/retryPolicy'
 import { useApp } from '../context/AppContext'
 import { AlertCircle, Plus, Trash2, Code2, ShieldAlert } from 'lucide-react'
 import type { WebhookTemplate } from '../types'
@@ -55,82 +55,88 @@ export const TemplateFormModal: React.FC<TemplateFormModalProps> = ({
   const [payloadError, setPayloadError] = useState<string | null>(null)
   const [apiError, setApiError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (isOpen) {
-      if (template) {
-        setName(template.name || '')
-        setDescription(template.description || '')
-        setHttpMethod((template.http_method || template.httpMethod || 'POST').toUpperCase())
-        setUrl(template.url || '')
-        setRateLimitRps(String(template.rate_limit_rps || template.rateLimitRps || 10))
+  const [prevSync, setPrevSync] = useState<{ isOpen: boolean; template: WebhookTemplate | null | undefined }>({
+    isOpen: false,
+    template: undefined,
+  })
 
-        // Populate headers
-        const rawHeaders = template.custom_headers || template.customHeaders || {}
-        const rows = Object.entries(rawHeaders).map(([k, v], idx) => ({
-          id: `h-${idx}-${Date.now()}`,
-          key: k,
-          value: String(v),
-        }))
-        setHeaders(rows)
+  if (isOpen && (!prevSync.isOpen || prevSync.template !== template)) {
+    setPrevSync({ isOpen, template })
+    if (template) {
+      setName(template.name || '')
+      setDescription(template.description || '')
+      setHttpMethod((template.http_method || template.httpMethod || 'POST').toUpperCase())
+      setUrl(template.url || '')
+      setRateLimitRps(String(template.rate_limit_rps || template.rateLimitRps || 10))
 
-        // Populate payload
-        const rawPayload =
-          template.default_payload !== undefined
-            ? template.default_payload
-            : template.defaultPayload
-        if (rawPayload !== undefined && rawPayload !== null) {
-          try {
-            setDefaultPayload(
-              typeof rawPayload === 'string'
-                ? rawPayload
-                : JSON.stringify(rawPayload, null, 2)
-            )
-          } catch {
-            setDefaultPayload(String(rawPayload))
-          }
-        } else {
-          setDefaultPayload('')
+      // Populate headers
+      const rawHeaders = template.custom_headers || template.customHeaders || {}
+      const rows = Object.entries(rawHeaders).map(([k, v], idx) => ({
+        id: `h-${idx}-${k}`,
+        key: k,
+        value: String(v),
+      }))
+      setHeaders(rows)
+
+      // Populate payload
+      const rawPayload =
+        template.default_payload !== undefined
+          ? template.default_payload
+          : template.defaultPayload
+      if (rawPayload !== undefined && rawPayload !== null) {
+        try {
+          setDefaultPayload(
+            typeof rawPayload === 'string'
+              ? rawPayload
+              : JSON.stringify(rawPayload, null, 2)
+          )
+        } catch {
+          setDefaultPayload(String(rawPayload))
         }
-
-        // Populate retry settings
-        setRetryData({
-          retryStrategy:
-            template.retry_strategy || template.retryStrategy || 'EXPONENTIAL',
-          retryMaxAttempts: String(
-            template.retry_max_attempts ?? template.retryMaxAttempts ?? 8
-          ),
-          retryBaseDelayMs: String(
-            template.retry_base_delay_ms ?? template.retryBaseDelayMs ?? 5000
-          ),
-          retryMaxDelayMs: String(
-            template.retry_max_delay_ms ?? template.retryMaxDelayMs ?? 3600000
-          ),
-          retryBackoffMultiplier: String(
-            template.retry_backoff_multiplier ??
-              template.retryBackoffMultiplier ??
-              2.0
-          ),
-        })
       } else {
-        setName('')
-        setDescription('')
-        setHttpMethod('POST')
-        setUrl('')
-        setHeaders([
-          { id: 'default-header', key: 'Content-Type', value: 'application/json' },
-        ])
         setDefaultPayload('')
-        setRateLimitRps('10')
-        setRetryData(DEFAULT_RETRY_FORM_DATA)
       }
 
-      setNameError(null)
-      setRateLimitError(null)
-      setPayloadError(null)
-      setRetryErrors({})
-      setApiError(null)
+      // Populate retry settings
+      setRetryData({
+        retryStrategy:
+          template.retry_strategy || template.retryStrategy || 'EXPONENTIAL',
+        retryMaxAttempts: String(
+          template.retry_max_attempts ?? template.retryMaxAttempts ?? 8
+        ),
+        retryBaseDelayMs: String(
+          template.retry_base_delay_ms ?? template.retryBaseDelayMs ?? 5000
+        ),
+        retryMaxDelayMs: String(
+          template.retry_max_delay_ms ?? template.retryMaxDelayMs ?? 3600000
+        ),
+        retryBackoffMultiplier: String(
+          template.retry_backoff_multiplier ??
+            template.retryBackoffMultiplier ??
+            2.0
+        ),
+      })
+    } else {
+      setName('')
+      setDescription('')
+      setHttpMethod('POST')
+      setUrl('')
+      setHeaders([
+        { id: 'default-header', key: 'Content-Type', value: 'application/json' },
+      ])
+      setDefaultPayload('')
+      setRateLimitRps('10')
+      setRetryData(DEFAULT_RETRY_FORM_DATA)
     }
-  }, [isOpen, template])
+
+    setNameError(null)
+    setRateLimitError(null)
+    setPayloadError(null)
+    setRetryErrors({})
+    setApiError(null)
+  } else if (!isOpen && prevSync.isOpen) {
+    setPrevSync({ isOpen: false, template })
+  }
 
   const handleAddHeader = () => {
     setHeaders((prev) => [...prev, { id: `h-${Date.now()}`, key: '', value: '' }])

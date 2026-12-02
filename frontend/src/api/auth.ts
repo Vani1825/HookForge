@@ -12,25 +12,19 @@ import type {
 
 export async function registerUser(input: RegisterInput): Promise<AuthSession> {
   const res = await apiClient.post<AuthSession>('/auth/register', input)
-  if (res.sessionToken) {
-    localStorage.setItem('hookforge_session_token', res.sessionToken)
-  }
-  if (res.currentWorkspace?.id) {
-    localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
-  }
-  if (res.apiKey) {
-    localStorage.setItem('hookforge_api_key', res.apiKey)
+  // Session authentication uses HttpOnly cookies (credentials: 'include'); never persist tokens or API keys in localStorage.
+  apiClient.clearAuthCredentials?.()
+  if (res?.currentWorkspace?.id && typeof window !== 'undefined') {
+    window.localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
   }
   return res
 }
 
 export async function loginUser(input: LoginInput): Promise<AuthSession> {
   const res = await apiClient.post<AuthSession>('/auth/login', input)
-  if (res.sessionToken) {
-    localStorage.setItem('hookforge_session_token', res.sessionToken)
-  }
-  if (res.currentWorkspace?.id) {
-    localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
+  apiClient.clearAuthCredentials?.()
+  if (res?.currentWorkspace?.id && typeof window !== 'undefined') {
+    window.localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
   }
   return res
 }
@@ -41,9 +35,12 @@ export async function logoutUser(): Promise<{ success: boolean }> {
   } catch {
     // Graceful fallback if network drops
   } finally {
-    localStorage.removeItem('hookforge_session_token')
-    localStorage.removeItem('hookforge_workspace_id')
-    localStorage.removeItem('hookforge_api_key')
+    apiClient.clearAuthCredentials?.()
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('hookforge_session_token')
+      window.localStorage.removeItem('hookforge_workspace_id')
+      window.localStorage.removeItem('hookforge_api_key')
+    }
   }
   return { success: true }
 }
@@ -54,8 +51,8 @@ export async function fetchCurrentUser(): Promise<AuthSession> {
 
 export async function switchActiveWorkspace(workspaceId: string): Promise<AuthSession> {
   const res = await apiClient.post<AuthSession>('/auth/switch-workspace', { workspaceId })
-  if (res.currentWorkspace?.id) {
-    localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
+  if (res.currentWorkspace?.id && typeof window !== 'undefined') {
+    window.localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
   }
   return res
 }
@@ -65,19 +62,25 @@ export async function fetchApiKeys(): Promise<ApiKeyItem[]> {
   return res.apiKeys || []
 }
 
+interface RawApiKeyResponse extends Partial<ApiKeyItem> {
+  rawApiKey?: string
+  apiKey?: string
+  keyItem?: ApiKeyItem
+}
+
 export async function createApiKey(name: string): Promise<{ apiKey: string; keyItem?: ApiKeyItem }> {
-  const res = await apiClient.post<any>('/auth/api-keys', { name })
+  const res = await apiClient.post<RawApiKeyResponse>('/auth/api-keys', { name })
   return {
-    apiKey: res.rawApiKey || res.apiKey,
-    keyItem: res.keyItem || res,
+    apiKey: res.rawApiKey || res.apiKey || '',
+    keyItem: res.keyItem || (res.id ? (res as ApiKeyItem) : undefined),
   }
 }
 
 export async function rotateApiKey(keyId: string, name?: string): Promise<{ apiKey: string; keyItem?: ApiKeyItem }> {
-  const res = await apiClient.post<any>(`/auth/api-keys/${keyId}/rotate`, { name })
+  const res = await apiClient.post<RawApiKeyResponse>(`/auth/api-keys/${keyId}/rotate`, { name })
   return {
-    apiKey: res.rawApiKey || res.apiKey,
-    keyItem: res.keyItem || res,
+    apiKey: res.rawApiKey || res.apiKey || '',
+    keyItem: res.keyItem || (res.id ? (res as ApiKeyItem) : undefined),
   }
 }
 
@@ -85,14 +88,38 @@ export async function revokeApiKey(keyId: string): Promise<{ success: boolean; i
   return apiClient.delete<{ success: boolean; id: string }>(`/auth/api-keys/${keyId}`)
 }
 
+interface RawMemberRecord {
+  id: string
+  user_id?: string
+  userId?: string
+  tenant_id?: string
+  tenantId?: string
+  role: WorkspaceMember['role']
+  joined_at?: string
+  joinedAt?: string
+  created_at?: string
+  full_name?: string
+  fullName?: string
+  email?: string
+  user_status?: string
+  userStatus?: string
+  user?: {
+    id?: string
+    fullName?: string
+    full_name?: string
+    email?: string
+    status?: string
+  }
+}
+
 export async function fetchMembers(): Promise<WorkspaceMember[]> {
-  const res = await apiClient.get<{ members: any[] }>('/auth/members')
+  const res = await apiClient.get<{ members: RawMemberRecord[] }>('/auth/members')
   return (res.members || []).map((m) => ({
     id: m.id,
-    userId: m.user_id || m.userId,
-    tenantId: m.tenant_id || m.tenantId,
+    userId: m.user_id || m.userId || '',
+    tenantId: m.tenant_id || m.tenantId || '',
     role: m.role,
-    joinedAt: m.joined_at || m.joinedAt || m.created_at,
+    joinedAt: m.joined_at || m.joinedAt || m.created_at || new Date().toISOString(),
     fullName: m.full_name || m.fullName || 'Member',
     email: m.email || '',
     userStatus: m.user_status || m.userStatus || 'ACTIVE',
@@ -100,11 +127,11 @@ export async function fetchMembers(): Promise<WorkspaceMember[]> {
 }
 
 export async function inviteMember(email: string, role = 'DEVELOPER'): Promise<WorkspaceMember> {
-  const res = await apiClient.post<any>('/auth/members', { email, role })
+  const res = await apiClient.post<RawMemberRecord>('/auth/members', { email, role })
   return {
     id: res.id,
-    userId: res.user_id || res.userId || res.user?.id,
-    tenantId: res.tenant_id || res.tenantId,
+    userId: res.user_id || res.userId || res.user?.id || '',
+    tenantId: res.tenant_id || res.tenantId || '',
     role: res.role,
     joinedAt: res.joined_at || res.created_at || new Date().toISOString(),
     fullName: res.user?.fullName || res.user?.full_name || email.split('@')[0],
@@ -114,11 +141,11 @@ export async function inviteMember(email: string, role = 'DEVELOPER'): Promise<W
 }
 
 export async function updateMemberRole(userId: string, role: string): Promise<WorkspaceMember> {
-  const res = await apiClient.patch<any>(`/auth/members/${userId}`, { role })
+  const res = await apiClient.patch<RawMemberRecord>(`/auth/members/${userId}`, { role })
   return {
     id: res.id,
     userId: res.user_id || res.userId || userId,
-    tenantId: res.tenant_id || res.tenantId,
+    tenantId: res.tenant_id || res.tenantId || '',
     role: res.role,
     joinedAt: res.created_at || new Date().toISOString(),
     fullName: '',
@@ -131,26 +158,18 @@ export async function removeMember(userId: string): Promise<{ success: boolean }
   return apiClient.delete<{ success: boolean }>(`/auth/members/${userId}`)
 }
 
-export async function fetchAuditLogs(params: Record<string, any> = {}): Promise<{ items: AuditLogItem[]; total: number }> {
-  const search = new URLSearchParams()
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && v !== '') {
-      search.append(k, String(v))
-    }
-  }
-  const queryStr = search.toString() ? `?${search.toString()}` : ''
-  return apiClient.get<{ items: AuditLogItem[]; total: number }>(`/audit-logs${queryStr}`)
+export type AuthQueryParams = Record<string, string | number | boolean | undefined | null>
+
+export async function fetchAuditLogs(
+  params: AuthQueryParams = {}
+): Promise<{ items: AuditLogItem[]; total: number }> {
+  return apiClient.get<{ items: AuditLogItem[]; total: number }>('/audit-logs', { params })
 }
 
-export async function fetchSecurityAlerts(params: Record<string, any> = {}): Promise<{ items: SecurityAlertItem[]; total: number }> {
-  const search = new URLSearchParams()
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && v !== '') {
-      search.append(k, String(v))
-    }
-  }
-  const queryStr = search.toString() ? `?${search.toString()}` : ''
-  return apiClient.get<{ items: SecurityAlertItem[]; total: number }>(`/security/alerts${queryStr}`)
+export async function fetchSecurityAlerts(
+  params: AuthQueryParams = {}
+): Promise<{ items: SecurityAlertItem[]; total: number }> {
+  return apiClient.get<{ items: SecurityAlertItem[]; total: number }>('/security/alerts', { params })
 }
 
 export async function fetchSecuritySummary(): Promise<SecuritySummary> {

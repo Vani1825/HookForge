@@ -10,7 +10,7 @@ import { useApp } from '../context/AppContext'
 import { Sparkles, AlertCircle, RefreshCw } from 'lucide-react'
 
 export const DashboardLayout: React.FC = () => {
-  const { mode, toggleMode, backendHealth, checkHealth } = useApp()
+  const { mode, demoModeAllowed, toggleMode, backendHealth, checkHealth } = useApp()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [sendEventOpen, setSendEventOpen] = useState(false)
@@ -42,7 +42,7 @@ export const DashboardLayout: React.FC = () => {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Persistent Demo Mode Banner */}
-        {mode === 'demo' ? (
+        {demoModeAllowed && mode === 'demo' ? (
           <div className="bg-[#F0FDFA] border-b border-[#CCFBF1] px-3 sm:px-4 py-2 sm:py-1.5 text-xs text-[#0F172A] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
@@ -65,7 +65,8 @@ export const DashboardLayout: React.FC = () => {
                 <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0" />
                 <span>
                   <strong>Backend Unavailable:</strong> Unable to connect to HookForge server. (
-                  {backendHealth.error || 'Connection refused'}). Switch to Demo Mode to explore with simulated fixtures.
+                  {backendHealth.error || 'Connection refused'}).
+                  {demoModeAllowed ? ' Switch to Demo Mode to explore with simulated fixtures.' : ''}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
@@ -76,12 +77,14 @@ export const DashboardLayout: React.FC = () => {
                   <RefreshCw className="w-2.5 h-2.5" />
                   <span>Retry</span>
                 </button>
-                <button
-                  onClick={toggleMode}
-                  className="text-2xs font-semibold text-[#0F766E] hover:text-[#0D655E] underline underline-offset-2 cursor-pointer"
-                >
-                  Switch to Demo Mode
-                </button>
+                {demoModeAllowed && (
+                  <button
+                    onClick={toggleMode}
+                    className="text-2xs font-semibold text-[#0F766E] hover:text-[#0D655E] underline underline-offset-2 cursor-pointer"
+                  >
+                    Switch to Demo Mode
+                  </button>
+                )}
               </div>
             </div>
           )

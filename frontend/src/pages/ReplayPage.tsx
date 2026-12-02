@@ -52,7 +52,15 @@ export const ReplayPage: React.FC = () => {
   }, [service])
 
   useEffect(() => {
-    loadData()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadData()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadData, mode])
 
   const handleInspect = async (del: Delivery) => {

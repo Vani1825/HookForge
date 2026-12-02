@@ -2,13 +2,13 @@ import React, { useState } from 'react'
 import { Modal } from './ui/Modal'
 import { Input } from './ui/Input'
 import { Button } from './ui/Button'
+import { RetryPolicyConfigForm } from './RetryPolicyConfigForm'
 import {
-  RetryPolicyConfigForm,
   DEFAULT_RETRY_FORM_DATA,
   validateRetryPolicyForm,
   type RetryPolicyFormData,
   type RetryPolicyFormErrors,
-} from './RetryPolicyConfigForm'
+} from '../utils/retryPolicy'
 import { useApp } from '../context/AppContext'
 import { copyToClipboard } from '../utils/formatters'
 import { KeyRound, ShieldAlert, Check, Copy, AlertCircle, Bookmark } from 'lucide-react'
@@ -43,34 +43,39 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
   const [createdEndpoint, setCreatedEndpoint] = useState<Endpoint | null>(null)
   const [copiedSecret, setCopiedSecret] = useState(false)
 
-  // Sync state when modal opens or initialTemplate changes
-  React.useEffect(() => {
-    if (isOpen) {
-      if (initialTemplate) {
-        setUrl(initialTemplate.url || '')
-        setRateLimitRps(String(initialTemplate.rate_limit_rps || initialTemplate.rateLimitRps || 10))
-        setDescription(initialTemplate.description || '')
-        setRetryData({
-          retryStrategy: initialTemplate.retry_strategy || initialTemplate.retryStrategy || 'EXPONENTIAL',
-          retryMaxAttempts: String(initialTemplate.retry_max_attempts ?? initialTemplate.retryMaxAttempts ?? 8),
-          retryBaseDelayMs: String(initialTemplate.retry_base_delay_ms ?? initialTemplate.retryBaseDelayMs ?? 5000),
-          retryMaxDelayMs: String(initialTemplate.retry_max_delay_ms ?? initialTemplate.retryMaxDelayMs ?? 3600000),
-          retryBackoffMultiplier: String(initialTemplate.retry_backoff_multiplier ?? initialTemplate.retryBackoffMultiplier ?? 2.0),
-        })
-      } else {
-        setUrl('')
-        setRateLimitRps('10')
-        setDescription('')
-        setRetryData(DEFAULT_RETRY_FORM_DATA)
-      }
-      setRetryErrors({})
-      setUrlError(null)
-      setRateLimitError(null)
-      setApiError(null)
-      setCreatedEndpoint(null)
-      setCopiedSecret(false)
+  const [prevSync, setPrevSync] = useState<{ isOpen: boolean; initialTemplate: WebhookTemplate | null | undefined }>({
+    isOpen: false,
+    initialTemplate: undefined,
+  })
+
+  if (isOpen && (!prevSync.isOpen || prevSync.initialTemplate !== initialTemplate)) {
+    setPrevSync({ isOpen, initialTemplate })
+    if (initialTemplate) {
+      setUrl(initialTemplate.url || '')
+      setRateLimitRps(String(initialTemplate.rate_limit_rps || initialTemplate.rateLimitRps || 10))
+      setDescription(initialTemplate.description || '')
+      setRetryData({
+        retryStrategy: initialTemplate.retry_strategy || initialTemplate.retryStrategy || 'EXPONENTIAL',
+        retryMaxAttempts: String(initialTemplate.retry_max_attempts ?? initialTemplate.retryMaxAttempts ?? 8),
+        retryBaseDelayMs: String(initialTemplate.retry_base_delay_ms ?? initialTemplate.retryBaseDelayMs ?? 5000),
+        retryMaxDelayMs: String(initialTemplate.retry_max_delay_ms ?? initialTemplate.retryMaxDelayMs ?? 3600000),
+        retryBackoffMultiplier: String(initialTemplate.retry_backoff_multiplier ?? initialTemplate.retryBackoffMultiplier ?? 2.0),
+      })
+    } else {
+      setUrl('')
+      setRateLimitRps('10')
+      setDescription('')
+      setRetryData(DEFAULT_RETRY_FORM_DATA)
     }
-  }, [isOpen, initialTemplate])
+    setRetryErrors({})
+    setUrlError(null)
+    setRateLimitError(null)
+    setApiError(null)
+    setCreatedEndpoint(null)
+    setCopiedSecret(false)
+  } else if (!isOpen && prevSync.isOpen) {
+    setPrevSync({ isOpen: false, initialTemplate })
+  }
 
   const handleReset = () => {
     setUrl('')

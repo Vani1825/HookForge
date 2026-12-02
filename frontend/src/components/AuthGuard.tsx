@@ -9,7 +9,7 @@ interface AuthGuardProps {
 
 export const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const { isAuthenticated, isLoading } = useAuth()
-  const { mode } = useApp()
+  const { mode, demoModeAllowed } = useApp()
   const location = useLocation()
 
   if (isLoading) {
@@ -25,7 +25,8 @@ export const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     )
   }
 
-  if (!isAuthenticated && mode !== 'demo') {
+  const isDemoSession = demoModeAllowed && mode === 'demo'
+  if (!isAuthenticated && !isDemoSession) {
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 

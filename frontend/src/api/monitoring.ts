@@ -26,13 +26,16 @@ export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
     timestamp: health.timestamp || new Date().toISOString(),
     isFallbackActive,
     fallbackReason,
+    // Backend GET /health reports Redis status & latency only; cache/rate-limit counters remain null
+    // until a dedicated backend telemetry endpoint (Phase 6) exposes them.
     cache: {
-      hits: 0,
-      misses: 0,
-      totalLookups: 0,
-      hitRatio: 0,
-      sets: 0,
-      deletes: 0,
+      hits: null,
+      misses: null,
+      totalLookups: null,
+      hitRatio: null,
+      sets: null,
+      deletes: null,
+      telemetryAvailable: false,
       ttlConfig: {
         endpointTtlSeconds: 300,
         endpointsListTtlSeconds: 300,
@@ -40,10 +43,11 @@ export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
       },
     },
     rateLimiting: {
-      allowedRequests: 0,
-      throttledRequests: 0,
-      totalEvaluated: 0,
-      throttleRate: 0,
+      allowedRequests: null,
+      throttledRequests: null,
+      totalEvaluated: null,
+      throttleRate: null,
+      telemetryAvailable: false,
       policies: [
         {
           name: 'Tenant API Rate Limit',

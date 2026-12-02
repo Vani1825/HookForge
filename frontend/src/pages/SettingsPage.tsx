@@ -30,6 +30,7 @@ import { useAuth } from '../context/AuthContext'
 import { MOCK_TENANT } from '../mocks/mockData'
 import { mockStore } from '../mocks/mockStore'
 import * as authApi from '../api/auth'
+import { formatErrorMessage } from '../api/client'
 import type {
   ApiKeyItem,
   WorkspaceMember,
@@ -42,6 +43,7 @@ import { formatRelativeTime } from '../utils/formatters'
 export const SettingsPage: React.FC = () => {
   const {
     mode,
+    demoModeAllowed,
     setMode,
     baseUrl,
     setBaseUrl,
@@ -60,7 +62,20 @@ export const SettingsPage: React.FC = () => {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
 
   // API Key Management State
-  const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([])
+  const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>(() =>
+    mode === 'demo'
+      ? [
+          {
+            id: 'demo-key-1',
+            name: 'Default Demo Key',
+            keyPrefix: 'whkey_demo1234',
+            createdAt: new Date(Date.now() - 86400000).toISOString(),
+            lastUsedAt: new Date().toISOString(),
+            revokedAt: null,
+          },
+        ]
+      : []
+  )
   const [isLoadingKeys, setIsLoadingKeys] = useState(false)
   const [newKeyModalOpen, setNewKeyModalOpen] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
@@ -72,7 +87,9 @@ export const SettingsPage: React.FC = () => {
   const [isRotatingKey, setIsRotatingKey] = useState(false)
 
   // Team & Workspace Members (RBAC) State
-  const [members, setMembers] = useState<WorkspaceMember[]>([])
+  const [members, setMembers] = useState<WorkspaceMember[]>(() =>
+    mode === 'demo' ? mockStore.getMembers() : []
+  )
   const [isLoadingMembers, setIsLoadingMembers] = useState(false)
   const [inviteModalOpen, setInviteModalOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
@@ -81,14 +98,20 @@ export const SettingsPage: React.FC = () => {
   const [memberToRemove, setMemberToRemove] = useState<WorkspaceMember | null>(null)
 
   // Audit Logs State
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([])
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() =>
+    mode === 'demo' ? mockStore.getAuditLogs().items : []
+  )
   const [isLoadingAudit, setIsLoadingAudit] = useState(false)
   const [auditActionFilter, setAuditActionFilter] = useState('')
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null)
 
   // Security Alerts & Anomaly State
-  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertItem[]>([])
-  const [securitySummary, setSecuritySummary] = useState<SecuritySummary | null>(null)
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertItem[]>(() =>
+    mode === 'demo' ? mockStore.getSecurityAlerts().items : []
+  )
+  const [securitySummary, setSecuritySummary] = useState<SecuritySummary | null>(() =>
+    mode === 'demo' ? mockStore.getSecuritySummary() : null
+  )
   const [isLoadingAlerts, setIsLoadingAlerts] = useState(false)
   const [triageLoadingId, setTriageLoadingId] = useState<string | null>(null)
 
@@ -179,23 +202,56 @@ export const SettingsPage: React.FC = () => {
   }, [mode])
 
   useEffect(() => {
-    loadApiKeys()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadApiKeys()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadApiKeys])
 
   useEffect(() => {
-    loadMembers()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadMembers()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadMembers])
 
   useEffect(() => {
-    loadAuditLogs()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadAuditLogs()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadAuditLogs])
 
   useEffect(() => {
-    loadSecurityAlerts()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadSecurityAlerts()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadSecurityAlerts])
 
   const handleResetSettings = () => {
-    const defaultUrl = 'http://localhost:8081'
+    const defaultUrl =
+      import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:8081')
     const defaultKey = ''
     setInputBaseUrl(defaultUrl)
     setInputApiKey(defaultKey)
@@ -206,7 +262,7 @@ export const SettingsPage: React.FC = () => {
       description: 'API base URL and authentication key restored to default values.',
       type: 'info',
     })
-    checkHealth()
+    void checkHealth()
     setResetConfirmOpen(false)
   }
 
@@ -216,24 +272,27 @@ export const SettingsPage: React.FC = () => {
     setApiKey(inputApiKey.trim())
     addToast({
       title: 'Settings Saved',
-      description: 'API base URL and authentication key updated.',
+      description: 'API base URL and runtime authentication key updated.',
       type: 'success',
     })
-    checkHealth()
+    void checkHealth()
   }
 
   const handleTestConnection = async () => {
     setIsTesting(true)
-    await checkHealth()
-    setIsTesting(false)
-    addToast({
-      title: 'Health Check Complete',
-      description:
-        backendHealth.status === 'up'
+    try {
+      const latestHealth = await checkHealth()
+      const isUp = latestHealth.status === 'up'
+      addToast({
+        title: 'Health Check Complete',
+        description: isUp
           ? 'Successfully connected to backend /health.'
-          : 'Backend /health check failed.',
-      type: backendHealth.status === 'up' ? 'success' : 'error',
-    })
+          : latestHealth.error || `Backend /health reported status "${latestHealth.status}".`,
+        type: isUp ? 'success' : 'error',
+      })
+    } finally {
+      setIsTesting(false)
+    }
   }
 
   const handleGenerateKey = async (e: React.FormEvent) => {
@@ -269,7 +328,7 @@ export const SettingsPage: React.FC = () => {
     } catch (err: unknown) {
       addToast({
         title: 'Key Generation Failed',
-        description: 'Could not generate API key.',
+        description: formatErrorMessage(err),
         type: 'error',
       })
     } finally {
@@ -393,7 +452,7 @@ export const SettingsPage: React.FC = () => {
   const handleUpdateMemberRole = async (userId: string, newRole: string) => {
     try {
       if (mode === 'demo') {
-        mockStore.updateMemberRole(userId, newRole as any)
+        mockStore.updateMemberRole(userId, newRole as WorkspaceMember['role'])
         setMembers(mockStore.getMembers())
       } else {
         await authApi.updateMemberRole(userId, newRole)
@@ -508,35 +567,55 @@ export const SettingsPage: React.FC = () => {
         </CardHeader>
         <CardContent className="space-y-4 p-4 sm:p-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div
-              onClick={() => setMode('demo')}
-              className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${
-                mode === 'demo'
-                  ? 'border-[#5277D9] bg-[#EAF0FF]/50'
-                  : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2 font-semibold text-[#202938] text-sm">
-                  <Sparkles className="w-4 h-4 text-[#5277D9]" />
-                  <span>Demo Mode</span>
+            {demoModeAllowed ? (
+              <div
+                onClick={() => setMode('demo')}
+                className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${
+                  mode === 'demo'
+                    ? 'border-[#5277D9] bg-[#EAF0FF]/50'
+                    : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2 font-semibold text-[#202938] text-sm">
+                    <Sparkles className="w-4 h-4 text-[#5277D9]" />
+                    <span>Demo Mode</span>
+                  </div>
+                  {mode === 'demo' && (
+                    <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-[#5277D9] text-white">
+                      Active
+                    </span>
+                  )}
                 </div>
-                {mode === 'demo' && (
-                  <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-[#5277D9] text-white">
-                    Active
-                  </span>
-                )}
+                <p className="text-xs text-[#64748B]">
+                  Uses in-memory reactive fixtures matching the database schema. Ideal for frontend exploration,
+                  UI development, and demos when backend is offline.
+                </p>
               </div>
-              <p className="text-xs text-[#64748B]">
-                Uses in-memory reactive fixtures matching the database schema. Ideal for frontend exploration,
-                UI development, and demos when backend is offline.
-              </p>
-            </div>
+            ) : (
+              <div
+                className="p-4 rounded-xl border-2 border-[#E7E8EC] bg-[#F7F6F2] opacity-75 cursor-not-allowed"
+                aria-disabled="true"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2 font-semibold text-[#64748B] text-sm">
+                    <Sparkles className="w-4 h-4 text-[#64748B]" />
+                    <span>Demo Mode</span>
+                  </div>
+                  <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-[#E7E8EC] text-[#64748B]">
+                    Disabled in Production
+                  </span>
+                </div>
+                <p className="text-xs text-[#64748B]">
+                  Simulated fixtures are disabled in production builds. Set explicit development configuration to test offline.
+                </p>
+              </div>
+            )}
 
             <div
               onClick={() => setMode('live')}
               className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${
-                mode === 'live'
+                mode === 'live' || !demoModeAllowed
                   ? 'border-[#159B78] bg-[#159B78]/10'
                   : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
               }`}
@@ -546,7 +625,7 @@ export const SettingsPage: React.FC = () => {
                   <Radio className="w-4 h-4 text-[#159B78]" />
                   <span>Live API Mode</span>
                 </div>
-                {mode === 'live' && (
+                {(mode === 'live' || !demoModeAllowed) && (
                   <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-[#159B78] text-white">
                     Active
                   </span>
@@ -1133,6 +1212,10 @@ export const SettingsPage: React.FC = () => {
                   <strong>Backend Status:</strong>{' '}
                   {backendHealth.status === 'up'
                     ? 'Connected (GET /health responded 200 OK)'
+                    : backendHealth.status === 'checking'
+                    ? 'Checking backend /health...'
+                    : backendHealth.status === 'degraded'
+                    ? `Degraded (${backendHealth.error || 'Dependency degraded'})`
                     : `Offline (${backendHealth.error || 'Server not reachable'})`}
                 </span>
               </div>

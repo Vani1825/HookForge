@@ -12,14 +12,15 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate()
   const location = useLocation()
   const { login } = useAuth()
-  const { setMode } = useApp()
+  const { setMode, demoModeAllowed } = useApp()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const from = (location.state as any)?.from?.pathname || '/'
+  const stateObj = location.state as { from?: { pathname?: string } } | null
+  const from = stateObj?.from?.pathname || '/'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -42,6 +43,7 @@ export const LoginPage: React.FC = () => {
   }
 
   const handleDemoMode = () => {
+    if (!demoModeAllowed) return
     setMode('demo')
     navigate('/', { replace: true })
   }
@@ -57,14 +59,16 @@ export const LoginPage: React.FC = () => {
           <span className="font-bold text-[#202938] tracking-tight text-base">HookForge</span>
         </Link>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleDemoMode}
-          leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
-        >
-          Explore Demo Mode
-        </Button>
+        {demoModeAllowed && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleDemoMode}
+            leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
+          >
+            Explore Demo Mode
+          </Button>
+        )}
       </div>
 
       {/* Login Card Form */}
@@ -136,14 +140,16 @@ export const LoginPage: React.FC = () => {
                 </Link>
               </p>
 
-              <button
-                type="button"
-                onClick={handleDemoMode}
-                className="text-xs text-[#64748B] hover:text-[#202938] flex items-center justify-center gap-1 mx-auto cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />
-                <span>Bypass authentication and use local demo mode</span>
-              </button>
+              {demoModeAllowed && (
+                <button
+                  type="button"
+                  onClick={handleDemoMode}
+                  className="text-xs text-[#64748B] hover:text-[#202938] flex items-center justify-center gap-1 mx-auto cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />
+                  <span>Bypass authentication and use local demo mode</span>
+                </button>
+              )}
             </div>
           </CardContent>
         </Card>

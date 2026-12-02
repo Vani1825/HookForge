@@ -1,10 +1,14 @@
 import { apiClient } from './client'
+import {
+  buildPaginatedList,
+  createPaginatedList,
+  type PaginatedList,
+} from './pagination'
 import type {
   Delivery,
   DeliveryAttempt,
   DeliveryAttemptsResponse,
   DeliveryLogsResponse,
-  PaginationMeta,
   ScheduleDeliveryInput,
   BulkReplayResult,
   ResendDeliveryOptions,
@@ -45,17 +49,7 @@ export interface DeliveryQueryParams {
   sortOrder?: 'ASC' | 'DESC' | 'asc' | 'desc'
 }
 
-export interface PaginatedList<T> extends Array<T> {
-  data: T[]
-  pagination: PaginationMeta
-}
-
-export function createPaginatedList<T>(items: T[], pagination: PaginationMeta): PaginatedList<T> {
-  const list = [...items] as PaginatedList<T>
-  list.data = items
-  list.pagination = pagination
-  return list
-}
+export { createPaginatedList, type PaginatedList }
 
 export function normalizeAttempt(a: any): DeliveryAttempt {
   if (!a || typeof a !== 'object') return a
@@ -176,50 +170,11 @@ export async function fetchDeliveries(params?: DeliveryQueryParams): Promise<Pag
     queryParams.state = 'ALL'
   }
 
-  const res = await apiClient.get<any>('/deliveries', {
+  const res = await apiClient.get<unknown>('/deliveries', {
     params: queryParams,
   })
 
-  let rawList: any[] = []
-  if (Array.isArray(res)) {
-    rawList = res
-  } else if (res && Array.isArray(res.data)) {
-    rawList = res.data
-  } else if (res && Array.isArray(res.deliveries)) {
-    rawList = res.deliveries
-  }
-
-  const normalizedItems = rawList.map(normalizeDelivery)
-
-  let pagination: PaginationMeta
-  if (res && res.pagination && typeof res.pagination === 'object') {
-    pagination = {
-      page: Number(res.pagination.page) || 1,
-      pageSize: Number(res.pagination.pageSize) || 20,
-      totalRecords: Number(res.pagination.totalRecords) || 0,
-      totalPages: Number(res.pagination.totalPages) || 0,
-      hasNext: Boolean(res.pagination.hasNext),
-      hasPrev: Boolean(res.pagination.hasPrev),
-      ...(res.pagination.offset !== undefined ? { offset: Number(res.pagination.offset) } : {}),
-      ...(res.pagination.sortBy ? { sortBy: res.pagination.sortBy } : {}),
-      ...(res.pagination.sortOrder ? { sortOrder: res.pagination.sortOrder } : {}),
-    }
-  } else {
-    const page = params?.page || 1
-    const pageSize = params?.pageSize || params?.limit || (normalizedItems.length > 0 ? normalizedItems.length : 20)
-    const totalRecords = normalizedItems.length
-    const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / pageSize)
-    pagination = {
-      page,
-      pageSize,
-      totalRecords,
-      totalPages,
-      hasNext: page < totalPages,
-      hasPrev: page > 1,
-    }
-  }
-
-  return createPaginatedList(normalizedItems, pagination)
+  return buildPaginatedList(res, normalizeDelivery, params)
 }
 
 export async function fetchDeliveryById(id: string): Promise<Delivery> {
@@ -362,48 +317,11 @@ export async function fetchScheduledDeliveries(params?: DeliveryQueryParams): Pr
     if (params.q) queryParams.q = params.q
   }
 
-  const res = await apiClient.get<any>('/deliveries/scheduled', {
+  const res = await apiClient.get<unknown>('/deliveries/scheduled', {
     params: queryParams,
   })
 
-  let rawList: any[] = []
-  if (Array.isArray(res)) {
-    rawList = res
-  } else if (res && Array.isArray(res.data)) {
-    rawList = res.data
-  } else if (res && Array.isArray(res.deliveries)) {
-    rawList = res.deliveries
-  }
-
-  const normalizedItems = rawList.map(normalizeDelivery)
-
-  let pagination: PaginationMeta
-  if (res && res.pagination && typeof res.pagination === 'object') {
-    pagination = {
-      page: Number(res.pagination.page) || 1,
-      pageSize: Number(res.pagination.pageSize) || 20,
-      totalRecords: Number(res.pagination.totalRecords) || 0,
-      totalPages: Number(res.pagination.totalPages) || 0,
-      hasNext: Boolean(res.pagination.hasNext),
-      hasPrev: Boolean(res.pagination.hasPrev),
-      ...(res.pagination.offset !== undefined ? { offset: Number(res.pagination.offset) } : {}),
-    }
-  } else {
-    const page = params?.page || 1
-    const pageSize = params?.pageSize || params?.limit || (normalizedItems.length > 0 ? normalizedItems.length : 20)
-    const totalRecords = normalizedItems.length
-    const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / pageSize)
-    pagination = {
-      page,
-      pageSize,
-      totalRecords,
-      totalPages,
-      hasNext: page < totalPages,
-      hasPrev: page > 1,
-    }
-  }
-
-  return createPaginatedList(normalizedItems, pagination)
+  return buildPaginatedList(res, normalizeDelivery, params)
 }
 
 export async function fetchScheduledDeliveryById(id: string): Promise<Delivery> {

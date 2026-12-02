@@ -254,13 +254,14 @@ export interface HealthResponse {
 }
 
 export interface CacheTelemetry {
-  hits: number
-  misses: number
-  totalLookups: number
-  hitRatio: number
-  sets: number
-  deletes: number
-  keysCount?: number
+  hits: number | null
+  misses: number | null
+  totalLookups: number | null
+  hitRatio: number | null
+  sets: number | null
+  deletes: number | null
+  keysCount?: number | null
+  telemetryAvailable?: boolean
   ttlConfig: {
     endpointTtlSeconds: number
     endpointsListTtlSeconds: number
@@ -275,14 +276,15 @@ export interface RateLimitPolicy {
   windowMs: number
   unit: string
   description: string
-  currentUsage?: number
+  currentUsage?: number | null
 }
 
 export interface RateLimitTelemetry {
-  allowedRequests: number
-  throttledRequests: number
-  totalEvaluated: number
-  throttleRate: number
+  allowedRequests: number | null
+  throttledRequests: number | null
+  totalEvaluated: number | null
+  throttleRate: number | null
+  telemetryAvailable?: boolean
   policies: RateLimitPolicy[]
 }
 

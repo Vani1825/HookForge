@@ -114,18 +114,24 @@ export const ScheduledDeliveriesPage: React.FC = () => {
   )
 
   useEffect(() => {
-    loadScheduledDeliveries(page, pageSize)
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadScheduledDeliveries(page, pageSize)
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadScheduledDeliveries, mode, page, pageSize])
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage)
-    loadScheduledDeliveries(newPage, pageSize)
   }
 
   const handlePageSizeChange = (newPageSize: number) => {
     setPageSize(newPageSize)
     setPage(1)
-    loadScheduledDeliveries(1, newPageSize)
   }
 
   const handleFilterUpdate = (updates: { endpoint_id?: string; q?: string }) => {

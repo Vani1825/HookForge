@@ -42,37 +42,52 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({
     }
   }
 
-  // Syntax highlighting helper
-  const highlightSyntax = (jsonStr: string) => {
-    if (!jsonStr) return null
+const JSON_TOKEN_REGEX =
+  /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g
 
-    // Simple robust tokenizer for JSON syntax highlighting
-    const htmlSafe = jsonStr
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
+// Pure JSX syntax highlighter (no HTML string interpolation or dangerouslySetInnerHTML)
+function renderHighlightedJson(jsonStr: string): React.ReactNode {
+  if (!jsonStr) return null
 
-    const highlighted = htmlSafe.replace(
-      /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
-      (match) => {
-        let cls = 'text-[#B8871E]' // number
-        if (/^"/.test(match)) {
-          if (/:$/.test(match)) {
-            cls = 'text-[#202938] font-semibold' // key
-          } else {
-            cls = 'text-[#159B78]' // string
-          }
-        } else if (/true|false/.test(match)) {
-          cls = 'text-[#5277D9] font-medium' // boolean
-        } else if (/null/.test(match)) {
-          cls = 'text-[#E76B64] italic' // null
-        }
-        return `<span class="${cls}">${match}</span>`
+  const nodes: React.ReactNode[] = []
+  let lastIndex = 0
+  let tokenIndex = 0
+  JSON_TOKEN_REGEX.lastIndex = 0
+
+  let match: RegExpExecArray | null
+  while ((match = JSON_TOKEN_REGEX.exec(jsonStr)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(jsonStr.slice(lastIndex, match.index))
+    }
+
+    const token = match[0]
+    let cls = 'text-[#B8871E]' // number
+    if (token.startsWith('"')) {
+      if (token.endsWith(':')) {
+        cls = 'text-[#202938] font-semibold' // key
+      } else {
+        cls = 'text-[#159B78]' // string
       }
-    )
+    } else if (token === 'true' || token === 'false') {
+      cls = 'text-[#5277D9] font-medium' // boolean
+    } else if (token === 'null') {
+      cls = 'text-[#E76B64] italic' // null
+    }
 
-    return <pre className="font-mono text-xs leading-relaxed" dangerouslySetInnerHTML={{ __html: highlighted }} />
+    nodes.push(
+      <span key={tokenIndex++} className={cls}>
+        {token}
+      </span>
+    )
+    lastIndex = match.index + token.length
   }
+
+  if (lastIndex < jsonStr.length) {
+    nodes.push(jsonStr.slice(lastIndex))
+  }
+
+  return <pre className="font-mono text-xs leading-relaxed">{nodes}</pre>
+}
 
   return (
     <div className={cn('rounded-lg border border-[#E7E8EC] bg-white overflow-hidden text-left', className)}>
@@ -98,7 +113,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({
         </button>
       </div>
       <div className={cn('p-4 overflow-auto bg-[#F7F6F2]/30', maxHeight)}>
-        {highlightSyntax(formattedJson)}
+        {renderHighlightedJson(formattedJson)}
       </div>
     </div>
   )

@@ -29,6 +29,8 @@ import {
   formatRelativeTime,
   truncateId,
   copyToClipboard,
+  isLocalDateRangeInvalid,
+  toLocalDateBoundaryIso,
 } from '../utils/formatters'
 import { useDebounce } from '../hooks/useDebounce'
 import type { WebhookEvent, Delivery, PaginationMeta } from '../types'
@@ -81,16 +83,10 @@ export const EventsPage: React.FC = () => {
   const hasLoadedOnceRef = useRef(false)
 
   // Date range validation check
-  const isDateRangeInvalid = useMemo(() => {
-    if (!createdAfterFilter || !createdBeforeFilter) return false
-    const afterTime = new Date(
-      createdAfterFilter.includes('T') ? createdAfterFilter : `${createdAfterFilter}T00:00:00.000Z`
-    ).getTime()
-    const beforeTime = new Date(
-      createdBeforeFilter.includes('T') ? createdBeforeFilter : `${createdBeforeFilter}T23:59:59.999Z`
-    ).getTime()
-    return afterTime > beforeTime
-  }, [createdAfterFilter, createdBeforeFilter])
+  const isDateRangeInvalid = useMemo(
+    () => isLocalDateRangeInvalid(createdAfterFilter, createdBeforeFilter),
+    [createdAfterFilter, createdBeforeFilter]
+  )
 
   // Count active advanced filters
   const activeAdvancedFilterCount = useMemo(() => {
@@ -118,14 +114,8 @@ export const EventsPage: React.FC = () => {
     }
 
     let isCancelled = false
+    let settled = false
     const reqId = ++latestRequestIdRef.current
-
-    setError(null)
-    if (!hasLoadedOnceRef.current) {
-      setIsLoading(true)
-    } else {
-      setIsFetching(true)
-    }
 
     const queryParams: Record<string, string | number> = {
       page,
@@ -135,36 +125,37 @@ export const EventsPage: React.FC = () => {
     if (idempotencyKeyFilter.trim()) {
       queryParams.idempotency_key = idempotencyKeyFilter.trim()
     }
-    if (createdAfterFilter) {
-      const afterDate = new Date(
-        createdAfterFilter.includes('T')
-          ? createdAfterFilter
-          : `${createdAfterFilter}T00:00:00.000Z`
-      )
-      if (!isNaN(afterDate.getTime())) {
-        queryParams.created_after = afterDate.toISOString()
-      }
+    const afterIso = toLocalDateBoundaryIso(createdAfterFilter, 'start')
+    if (afterIso) {
+      queryParams.created_after = afterIso
     }
-    if (createdBeforeFilter) {
-      const beforeDate = new Date(
-        createdBeforeFilter.includes('T')
-          ? createdBeforeFilter
-          : `${createdBeforeFilter}T23:59:59.999Z`
-      )
-      if (!isNaN(beforeDate.getTime())) {
-        queryParams.created_before = beforeDate.toISOString()
-      }
+    const beforeIso = toLocalDateBoundaryIso(createdBeforeFilter, 'end')
+    if (beforeIso) {
+      queryParams.created_before = beforeIso
     }
     if (debouncedSearchQuery.trim()) {
       queryParams.q = debouncedSearchQuery.trim()
     }
 
-    Promise.all([
+    const fetchPromise = Promise.all([
       service.getEvents(queryParams),
       service.getDeliveries().catch(() => [] as Delivery[]),
     ])
+
+    void Promise.resolve().then(() => {
+      if (settled || isCancelled || reqId !== latestRequestIdRef.current) return
+      setError(null)
+      if (!hasLoadedOnceRef.current) {
+        setIsLoading(true)
+      } else {
+        setIsFetching(true)
+      }
+    })
+
+    fetchPromise
       .then(([evts, dels]) => {
         if (isCancelled || reqId !== latestRequestIdRef.current) return
+        setError(null)
         setEvents(evts.data || evts)
         setDeliveries(dels)
         if (evts.pagination) {
@@ -177,6 +168,7 @@ export const EventsPage: React.FC = () => {
         setError(msg)
       })
       .finally(() => {
+        settled = true
         if (!isCancelled && reqId === latestRequestIdRef.current) {
           hasLoadedOnceRef.current = true
           setIsLoading(false)

@@ -12,9 +12,9 @@ export const ModeToggle: React.FC<ModeToggleProps> = ({
   className,
   showStatusBadge = true,
 }) => {
-  const { mode, toggleMode, backendHealth, checkHealth } = useApp()
+  const { mode, demoModeAllowed, toggleMode, backendHealth, checkHealth } = useApp()
 
-  const isLive = mode === 'live'
+  const isLive = !demoModeAllowed || mode === 'live'
 
   return (
     <div className={cn('flex items-center gap-2', className)}>
@@ -42,6 +42,8 @@ export const ModeToggle: React.FC<ModeToggleProps> = ({
                 ? 'API Online'
                 : backendHealth.status === 'down'
                 ? 'API Offline'
+                : backendHealth.status === 'degraded'
+                ? 'API Degraded'
                 : 'Checking API...'}
             </span>
             <RefreshCw className="w-2.5 h-2.5 text-[#64748B] hover:text-[#202938]" />
@@ -57,46 +59,48 @@ export const ModeToggle: React.FC<ModeToggleProps> = ({
         )
       )}
 
-      {/* Mode Switcher Pill */}
-      <div
-        className="inline-flex items-center p-0.5 rounded-lg border border-[#E7E8EC] bg-[#F7F6F2] shadow-2xs text-xs shrink-0"
-        role="group"
-        aria-label="Mode Selector"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            if (isLive) toggleMode()
-          }}
-          className={cn(
-            'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer text-xs',
-            !isLive
-              ? 'bg-white text-[#202938] shadow-xs border border-[#E7E8EC] font-semibold'
-              : 'text-[#64748B] hover:text-[#202938]'
-          )}
-          title="Switch to Demo Mode (simulated local data)"
+      {/* Mode Switcher Pill (Only shown when explicit dev/test demo mode is allowed) */}
+      {demoModeAllowed && (
+        <div
+          className="inline-flex items-center p-0.5 rounded-lg border border-[#E7E8EC] bg-[#F7F6F2] shadow-2xs text-xs shrink-0"
+          role="group"
+          aria-label="Mode Selector"
         >
-          <Sparkles className={cn('w-3.5 h-3.5', !isLive ? 'text-[#5277D9]' : 'text-[#64748B]')} />
-          <span>Demo</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isLive) toggleMode()
+            }}
+            className={cn(
+              'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer text-xs',
+              !isLive
+                ? 'bg-white text-[#202938] shadow-xs border border-[#E7E8EC] font-semibold'
+                : 'text-[#64748B] hover:text-[#202938]'
+            )}
+            title="Switch to Demo Mode (simulated local data)"
+          >
+            <Sparkles className={cn('w-3.5 h-3.5', !isLive ? 'text-[#5277D9]' : 'text-[#64748B]')} />
+            <span>Demo</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!isLive) toggleMode()
-          }}
-          className={cn(
-            'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer text-xs',
-            isLive
-              ? 'bg-white text-[#202938] shadow-xs border border-[#E7E8EC] font-semibold'
-              : 'text-[#64748B] hover:text-[#202938]'
-          )}
-          title="Switch to Live API Mode (connects to backend)"
-        >
-          <Radio className={cn('w-3.5 h-3.5', isLive ? 'text-[#159B78]' : 'text-[#64748B]')} />
-          <span>Live API</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!isLive) toggleMode()
+            }}
+            className={cn(
+              'flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer text-xs',
+              isLive
+                ? 'bg-white text-[#202938] shadow-xs border border-[#E7E8EC] font-semibold'
+                : 'text-[#64748B] hover:text-[#202938]'
+            )}
+            title="Switch to Live API Mode (connects to backend)"
+          >
+            <Radio className={cn('w-3.5 h-3.5', isLive ? 'text-[#159B78]' : 'text-[#64748B]')} />
+            <span>Live API</span>
+          </button>
+        </div>
+      )}
     </div>
   )
 }

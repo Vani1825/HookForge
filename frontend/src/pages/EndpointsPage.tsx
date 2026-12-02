@@ -76,7 +76,15 @@ export const EndpointsPage: React.FC = () => {
   }, [service])
 
   useEffect(() => {
-    loadEndpoints()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadEndpoints()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadEndpoints, mode])
 
   const executeToggle = async (endpoint: Endpoint) => {

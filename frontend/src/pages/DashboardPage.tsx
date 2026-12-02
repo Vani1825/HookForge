@@ -74,10 +74,18 @@ export const DashboardPage: React.FC = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [service])
+  }, [service, checkHealth])
 
   useEffect(() => {
-    loadData()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadData()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadData, mode])
 
   const handleInspect = (del: Delivery) => {
