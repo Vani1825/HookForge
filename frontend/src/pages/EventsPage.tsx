@@ -594,7 +594,7 @@ export const EventsPage: React.FC = () => {
                       {/* Event Type */}
                       <td className="py-3 px-4 font-mono font-semibold text-[#202938]">
                         <span className="px-2.5 py-0.5 rounded bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA] text-2xs font-semibold">
-                          {evt.event_type || 'custom.event'}
+                          {evt.event_type || evt.eventType || 'Unspecified'}
                         </span>
                       </td>
 

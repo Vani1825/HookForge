@@ -27,16 +27,26 @@ export interface Tenant {
 
 export interface Endpoint {
   id: string
-  tenant_id: string
+  tenant_id?: string
+  tenantId?: string
   url: string
-  secret?: string // Only returned upon endpoint creation
+  secret?: string // Only returned upon endpoint creation or secret rotation
+  secretRotatedAt?: string | null
+  secret_rotated_at?: string | null
+  previousSecretExpiresAt?: string | null
+  previous_secret_expires_at?: string | null
   active: boolean
   rate_limit_rps: number
+  rateLimitRps?: number
   next_seq?: number
+  nextSeq?: number
   circuit_state: CircuitState
+  circuitState?: CircuitState
   circuit_until?: string | null
   consecutive_failures: number
+  consecutiveFailures?: number
   created_at: string
+  createdAt?: string
   // Retry policy configuration
   retry_strategy?: RetryStrategy
   retryStrategy?: RetryStrategy
@@ -49,20 +59,36 @@ export interface Endpoint {
   retry_backoff_multiplier?: number
   retryBackoffMultiplier?: number
   retryPolicy?: RetryPolicy
-  // Virtual / calculated metrics
+  // Optional client/demo metadata (not persisted by backend endpoints table)
   description?: string
   total_deliveries?: number
   success_rate?: number
 }
 
+export interface EndpointSecretRotationResult {
+  id: string
+  url: string
+  secret: string
+  gracePeriodSeconds: number
+  grace_period_seconds?: number
+  secretRotatedAt: string
+  secret_rotated_at?: string
+  previousSecretExpiresAt: string | null
+  previous_secret_expires_at?: string | null
+}
+
 export interface WebhookEvent {
   id: string
   tenant_id: string
+  tenantId?: string
   payload: Record<string, unknown> | unknown[]
   idempotency_key: string
+  idempotencyKey?: string
   created_at: string
+  createdAt?: string
+  event_type?: string | null
+  eventType?: string | null
   // Enriched frontend fields
-  event_type?: string
   delivery_count?: number
   succeeded_count?: number
   failed_count?: number
@@ -91,20 +117,36 @@ export interface DeliveryAttempt {
 
 export interface DeliveryDiagnostics {
   category: string
+  failureCategory?: string
+  failure_category?: string
+  lastError?: string | null
+  last_error?: string | null
   recommendation: string
 }
 
 export interface DeliveryLifecycle {
+  state?: DeliveryState | string
+  isTerminal?: boolean
+  is_terminal?: boolean
   scheduledAt?: string | null
+  scheduled_at?: string | null
   leaseUntil?: string | null
   createdAt?: string
+  created_at?: string
   updatedAt?: string
+  updated_at?: string
   nextAttemptAt?: string | null
+  next_attempt_at?: string | null
+  totalAttempts?: number
+  total_attempts?: number
+  durationMs?: number
+  duration_ms?: number
 }
 
 export interface DeliveryRequestInfo {
   url: string
   method: string
+  seq?: number
   timestamp?: string
   headers?: Record<string, string>
 }
@@ -134,6 +176,7 @@ export interface DeliveryLogsResponse {
   attemptCount: number
   diagnostics?: DeliveryDiagnostics
   logs: DeliveryLogEntry[]
+  attempts?: DeliveryAttempt[]
 }
 
 export interface Delivery {
@@ -143,8 +186,9 @@ export interface Delivery {
   seq: number
   state: DeliveryState
   attempt_count: number
-  next_attempt_at: string
+  next_attempt_at?: string | null
   lease_until?: string | null
+  leaseUntil?: string | null
   last_error?: string | null
   created_at: string
   updated_at: string
@@ -160,7 +204,7 @@ export interface Delivery {
   eventId?: string
   endpointId?: string
   attemptCount?: number
-  nextAttemptAt?: string
+  nextAttemptAt?: string | null
   lastError?: string | null
   createdAt?: string
   updatedAt?: string
@@ -168,7 +212,18 @@ export interface Delivery {
   scheduledAt?: string | null
   // Diagnostics & Enrichments
   diagnostics?: DeliveryDiagnostics
-  retry?: RetryPolicy
+  retry?: RetryPolicy & {
+    attemptCount?: number
+    attempt_count?: number
+    remainingAttempts?: number
+    remaining_attempts?: number
+    nextAttemptAt?: string | null
+    next_attempt_at?: string | null
+    scheduledAt?: string | null
+    scheduled_at?: string | null
+    isRetryable?: boolean
+    is_retryable?: boolean
+  }
   lifecycle?: DeliveryLifecycle
   request?: DeliveryRequestInfo
 }
@@ -182,6 +237,9 @@ export interface IngestResult {
   duplicate: boolean
   deliveriesEnqueued: number
   eventId?: string
+  id?: string
+  idempotencyKey?: string
+  createdAt?: string
 }
 
 export interface WorkerHealth {
@@ -329,10 +387,21 @@ export interface TimeSeriesDataPoint {
   pending: number
 }
 
+export type StatusDistributionName =
+  | 'Succeeded'
+  | 'Retrying'
+  | 'Dead Letter'
+  | 'In Flight'
+  | 'Pending'
+  | 'Scheduled'
+  | 'Cancelled'
+  | string
+
 export interface StatusDistribution {
-  name: string
+  name: StatusDistributionName
   value: number
   color: string
+  state?: DeliveryState
 }
 
 export interface PaginationMeta {

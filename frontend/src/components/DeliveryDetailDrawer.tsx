@@ -165,6 +165,13 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
             if (res.diagnostics) {
               setDiagnosticsData(res.diagnostics)
             }
+            if (
+              Array.isArray(res.attempts) &&
+              res.attempts.length > 0 &&
+              (!initialAttempts || initialAttempts.length === 0)
+            ) {
+              setAttemptsData(res.attempts)
+            }
           } else {
             const fallbackLogs: DeliveryLogEntry[] = [
               {

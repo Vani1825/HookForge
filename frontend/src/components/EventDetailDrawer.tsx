@@ -78,7 +78,7 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
       <div className="p-3.5 sm:p-4 bg-[#F7F6F2] rounded-xl border border-[#E7E8EC] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-[#EAF0FF] text-[#5277D9] border border-[#DCE5FA] font-mono">
-            {event.event_type || 'custom.event'}
+            {event.event_type || event.eventType || 'Unspecified'}
           </span>
           <span className="text-xs text-[#64748B]">{formatDateTime(event.created_at)}</span>
         </div>

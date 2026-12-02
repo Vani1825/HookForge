@@ -1,14 +1,17 @@
 import { apiClient } from './client'
+import { extractRetryPolicy, applyRetryPolicyPayload } from '../utils/retryPolicy'
 import type {
   Endpoint,
+  EndpointSecretRotationResult,
   EndpointTestInput,
   EndpointTestResult,
   EndpointTestResponseData,
   RetryStrategy,
   RetryPolicy,
+  CircuitState,
 } from '../types'
 
-export type { EndpointTestInput, EndpointTestResult, EndpointTestResponseData }
+export type { EndpointTestInput, EndpointTestResult, EndpointTestResponseData, EndpointSecretRotationResult }
 
 export interface CreateEndpointInput {
   url: string
@@ -16,7 +19,6 @@ export interface CreateEndpointInput {
   template_id?: string
   rate_limit_rps?: number
   rateLimitRps?: number
-  description?: string
   retryStrategy?: RetryStrategy
   retry_strategy?: RetryStrategy
   retryMaxAttempts?: number
@@ -38,7 +40,6 @@ export interface UpdateEndpointInput {
   rate_limit_rps?: number
   rateLimitRps?: number
   active?: boolean
-  description?: string
   retryStrategy?: RetryStrategy
   retry_strategy?: RetryStrategy
   retryMaxAttempts?: number
@@ -55,41 +56,50 @@ export interface UpdateEndpointInput {
   retry_policy?: Partial<RetryPolicy>
 }
 
-export function normalizeEndpoint(ep: any): Endpoint {
-  if (!ep || typeof ep !== 'object') return ep
-  const circuit = ep.circuit_state || ep.circuitState || 'CLOSED'
-  const retryStrategy = (
-    ep.retry_strategy ||
-    ep.retryStrategy ||
-    ep.retryPolicy?.strategy ||
-    'EXPONENTIAL'
-  ).toUpperCase() as RetryStrategy
-  const retryMaxAttempts =
-    ep.retry_max_attempts ?? ep.retryMaxAttempts ?? ep.retryPolicy?.maxAttempts ?? 8
-  const retryBaseDelayMs =
-    ep.retry_base_delay_ms ??
-    ep.retryBaseDelayMs ??
-    ep.retry_delay_ms ??
-    ep.retryDelayMs ??
-    ep.retryPolicy?.baseDelayMs ??
-    5000
-  const retryMaxDelayMs =
-    ep.retry_max_delay_ms ?? ep.retryMaxDelayMs ?? ep.retryPolicy?.maxDelayMs ?? 3600000
-  const retryBackoffMultiplier =
-    ep.retry_backoff_multiplier ??
-    ep.retryBackoffMultiplier ??
-    ep.retryPolicy?.backoffMultiplier ??
-    2.0
+type JsonRecord = Record<string, unknown>
+
+export function normalizeEndpoint(raw: unknown): Endpoint {
+  if (!raw || typeof raw !== 'object') {
+    return raw as Endpoint
+  }
+  const ep = raw as JsonRecord
+  const circuit = String(ep.circuit_state || ep.circuitState || 'CLOSED') as CircuitState
+  const {
+    retryStrategy,
+    retryMaxAttempts,
+    retryBaseDelayMs,
+    retryMaxDelayMs,
+    retryBackoffMultiplier,
+    retryPolicy,
+  } = extractRetryPolicy(ep)
+
+  const rateLimitRps = Number(ep.rate_limit_rps ?? ep.rateLimitRps ?? 10)
+  const consecutiveFailures = Number(ep.consecutive_failures ?? ep.consecutiveFailures ?? 0)
+  const nextSeq = Number(ep.next_seq ?? ep.nextSeq ?? 1)
+  const createdAt = String(ep.created_at || ep.createdAt || '')
+  const tenantId = (ep.tenant_id ?? ep.tenantId) as string | undefined
+  const secretRotatedAt = (ep.secretRotatedAt ?? ep.secret_rotated_at ?? null) as string | null
+  const previousSecretExpiresAt = (ep.previousSecretExpiresAt ??
+    ep.previous_secret_expires_at ??
+    null) as string | null
 
   return {
-    ...ep,
-    tenant_id: ep.tenant_id || ep.tenantId,
-    rate_limit_rps: ep.rate_limit_rps !== undefined ? ep.rate_limit_rps : ep.rateLimitRps ?? 10,
+    ...(ep as unknown as Endpoint),
+    ...(tenantId !== undefined ? { tenant_id: tenantId, tenantId } : {}),
+    rate_limit_rps: rateLimitRps,
+    rateLimitRps,
     circuit_state: circuit,
-    consecutive_failures:
-      ep.consecutive_failures !== undefined ? ep.consecutive_failures : ep.consecutiveFailures ?? 0,
-    created_at: ep.created_at || ep.createdAt,
-    next_seq: ep.next_seq !== undefined ? ep.next_seq : ep.nextSeq ?? 1,
+    circuitState: circuit,
+    consecutive_failures: consecutiveFailures,
+    consecutiveFailures,
+    created_at: createdAt,
+    createdAt,
+    next_seq: nextSeq,
+    nextSeq,
+    secretRotatedAt,
+    secret_rotated_at: secretRotatedAt,
+    previousSecretExpiresAt,
+    previous_secret_expires_at: previousSecretExpiresAt,
     retry_strategy: retryStrategy,
     retryStrategy,
     retry_max_attempts: retryMaxAttempts,
@@ -100,18 +110,12 @@ export function normalizeEndpoint(ep: any): Endpoint {
     retryMaxDelayMs,
     retry_backoff_multiplier: retryBackoffMultiplier,
     retryBackoffMultiplier,
-    retryPolicy: {
-      strategy: retryStrategy,
-      maxAttempts: retryMaxAttempts,
-      baseDelayMs: retryBaseDelayMs,
-      maxDelayMs: retryMaxDelayMs,
-      backoffMultiplier: retryBackoffMultiplier,
-    },
+    retryPolicy,
   }
 }
 
 export async function fetchEndpoints(): Promise<Endpoint[]> {
-  const res = await apiClient.get<Endpoint[]>('/endpoints')
+  const res = await apiClient.get<unknown>('/endpoints')
   if (Array.isArray(res)) {
     return res.map(normalizeEndpoint)
   }
@@ -119,102 +123,52 @@ export async function fetchEndpoints(): Promise<Endpoint[]> {
 }
 
 export async function fetchEndpointById(id: string): Promise<Endpoint> {
-  const res = await apiClient.get<Endpoint>(`/endpoints/${id}`)
+  const res = await apiClient.get<unknown>(`/endpoints/${id}`)
   return normalizeEndpoint(res)
 }
 
 export async function createEndpoint(input: CreateEndpointInput): Promise<Endpoint> {
-  const strategy = input.retryStrategy ?? input.retry_strategy ?? input.retryPolicy?.strategy
-  const maxAttempts = input.retryMaxAttempts ?? input.retry_max_attempts ?? input.retryPolicy?.maxAttempts
-  const baseDelay =
-    input.retryBaseDelayMs ??
-    input.retry_base_delay_ms ??
-    input.retryDelayMs ??
-    input.retry_delay_ms ??
-    input.retryPolicy?.baseDelayMs
-  const maxDelay = input.retryMaxDelayMs ?? input.retry_max_delay_ms ?? input.retryPolicy?.maxDelayMs
-  const multiplier =
-    input.retryBackoffMultiplier ?? input.retry_backoff_multiplier ?? input.retryPolicy?.backoffMultiplier
-
+  const rateLimit = input.rateLimitRps ?? input.rate_limit_rps ?? 10
   const payload: Record<string, unknown> = {
-    ...input,
-    rateLimitRps: input.rateLimitRps ?? input.rate_limit_rps ?? 10,
-    rate_limit_rps: input.rate_limit_rps ?? input.rateLimitRps ?? 10,
+    url: input.url,
+    rateLimitRps: rateLimit,
+    rate_limit_rps: rateLimit,
   }
 
-  if (strategy !== undefined) {
-    payload.retryStrategy = strategy
-    payload.retry_strategy = strategy
-  }
-  if (maxAttempts !== undefined) {
-    payload.retryMaxAttempts = maxAttempts
-    payload.retry_max_attempts = maxAttempts
-  }
-  if (baseDelay !== undefined) {
-    payload.retryBaseDelayMs = baseDelay
-    payload.retry_base_delay_ms = baseDelay
-  }
-  if (maxDelay !== undefined) {
-    payload.retryMaxDelayMs = maxDelay
-    payload.retry_max_delay_ms = maxDelay
-  }
-  if (multiplier !== undefined) {
-    payload.retryBackoffMultiplier = multiplier
-    payload.retry_backoff_multiplier = multiplier
+  const templateId = input.templateId || input.template_id
+  if (templateId) {
+    payload.templateId = templateId
   }
 
-  const res = await apiClient.post<Endpoint>('/endpoints', payload)
+  applyRetryPolicyPayload(payload, input)
+
+  const res = await apiClient.post<unknown>('/endpoints', payload)
   return normalizeEndpoint(res)
 }
 
 export async function updateEndpoint(id: string, input: UpdateEndpointInput): Promise<Endpoint> {
-  const strategy = input.retryStrategy ?? input.retry_strategy ?? input.retryPolicy?.strategy
-  const maxAttempts = input.retryMaxAttempts ?? input.retry_max_attempts ?? input.retryPolicy?.maxAttempts
-  const baseDelay =
-    input.retryBaseDelayMs ??
-    input.retry_base_delay_ms ??
-    input.retryDelayMs ??
-    input.retry_delay_ms ??
-    input.retryPolicy?.baseDelayMs
-  const maxDelay = input.retryMaxDelayMs ?? input.retry_max_delay_ms ?? input.retryPolicy?.maxDelayMs
-  const multiplier =
-    input.retryBackoffMultiplier ?? input.retry_backoff_multiplier ?? input.retryPolicy?.backoffMultiplier
+  const payload: Record<string, unknown> = {}
 
-  const payload: Record<string, unknown> = {
-    ...input,
+  if (input.url !== undefined) {
+    payload.url = input.url
   }
-
+  if (input.active !== undefined) {
+    payload.active = input.active
+  }
   if (input.rateLimitRps !== undefined || input.rate_limit_rps !== undefined) {
-    payload.rateLimitRps = input.rateLimitRps ?? input.rate_limit_rps
-    payload.rate_limit_rps = input.rate_limit_rps ?? input.rateLimitRps
-  }
-  if (strategy !== undefined) {
-    payload.retryStrategy = strategy
-    payload.retry_strategy = strategy
-  }
-  if (maxAttempts !== undefined) {
-    payload.retryMaxAttempts = maxAttempts
-    payload.retry_max_attempts = maxAttempts
-  }
-  if (baseDelay !== undefined) {
-    payload.retryBaseDelayMs = baseDelay
-    payload.retry_base_delay_ms = baseDelay
-  }
-  if (maxDelay !== undefined) {
-    payload.retryMaxDelayMs = maxDelay
-    payload.retry_max_delay_ms = maxDelay
-  }
-  if (multiplier !== undefined) {
-    payload.retryBackoffMultiplier = multiplier
-    payload.retry_backoff_multiplier = multiplier
+    const rateLimit = input.rateLimitRps ?? input.rate_limit_rps
+    payload.rateLimitRps = rateLimit
+    payload.rate_limit_rps = rateLimit
   }
 
-  const res = await apiClient.patch<Endpoint>(`/endpoints/${id}`, payload)
+  applyRetryPolicyPayload(payload, input)
+
+  const res = await apiClient.patch<unknown>(`/endpoints/${id}`, payload)
   return normalizeEndpoint(res)
 }
 
 export async function toggleEndpointActive(id: string, active: boolean): Promise<Endpoint> {
-  const res = await apiClient.patch<Endpoint>(`/endpoints/${id}`, { active })
+  const res = await apiClient.patch<unknown>(`/endpoints/${id}`, { active })
   return normalizeEndpoint(res)
 }
 
@@ -223,10 +177,41 @@ export async function deleteEndpoint(id: string): Promise<{ success: boolean }> 
 }
 
 /**
+ * Rotate the HMAC signing secret for an endpoint with an optional grace window (seconds).
+ */
+export async function rotateEndpointSecret(
+  id: string,
+  gracePeriodSeconds?: number
+): Promise<EndpointSecretRotationResult> {
+  const body: Record<string, number> = {}
+  if (gracePeriodSeconds !== undefined) {
+    body.gracePeriodSeconds = gracePeriodSeconds
+  }
+  const res = await apiClient.post<JsonRecord>(`/endpoints/${id}/rotate-secret`, body)
+  const rotatedAt = String(res?.secretRotatedAt || res?.secret_rotated_at || new Date().toISOString())
+  const expiresAt = (res?.previousSecretExpiresAt ?? res?.previous_secret_expires_at ?? null) as
+    | string
+    | null
+  const grace = Number(res?.gracePeriodSeconds ?? res?.grace_period_seconds ?? gracePeriodSeconds ?? 86400)
+
+  return {
+    id: String(res?.id || id),
+    url: String(res?.url || ''),
+    secret: String(res?.secret || ''),
+    gracePeriodSeconds: grace,
+    grace_period_seconds: grace,
+    secretRotatedAt: rotatedAt,
+    secret_rotated_at: rotatedAt,
+    previousSecretExpiresAt: expiresAt,
+    previous_secret_expires_at: expiresAt,
+  }
+}
+
+/**
  * Normalizes endpoint test response from backend, ensuring both camelCase and snake_case compatibility.
  */
-export function normalizeTestResult(res: any): EndpointTestResult {
-  if (!res || typeof res !== 'object') {
+export function normalizeTestResult(raw: unknown): EndpointTestResult {
+  if (!raw || typeof raw !== 'object') {
     return {
       success: false,
       statusCode: null,
@@ -241,31 +226,35 @@ export function normalizeTestResult(res: any): EndpointTestResult {
     }
   }
 
-  const statusCode = res.statusCode !== undefined ? res.statusCode : res.status_code ?? null
-  const latencyMs = res.latencyMs !== undefined ? res.latencyMs : res.latency_ms ?? 0
-  const testedAt = res.testedAt || res.tested_at || new Date().toISOString()
+  const res = raw as JsonRecord
+  const statusCode =
+    res.statusCode !== undefined
+      ? (res.statusCode as number | null)
+      : (res.status_code as number | null | undefined) ?? null
+  const latencyMs = Number(res.latencyMs ?? res.latency_ms ?? 0)
+  const testedAt = String(res.testedAt || res.tested_at || new Date().toISOString())
 
   let responseData: EndpointTestResponseData | null = null
   if (res.response && typeof res.response === 'object') {
+    const rawResp = res.response as JsonRecord
     const respStatus =
-      res.response.statusCode !== undefined
-        ? res.response.statusCode
-        : res.response.status_code ?? statusCode
-    const sizeBytes =
-      res.response.sizeBytes !== undefined
-        ? res.response.sizeBytes
-        : res.response.size_bytes ?? 0
+      rawResp.statusCode !== undefined
+        ? Number(rawResp.statusCode)
+        : Number(rawResp.status_code ?? statusCode ?? 0)
+    const sizeBytes = Number(rawResp.sizeBytes ?? rawResp.size_bytes ?? 0)
 
     responseData = {
       statusCode: respStatus,
       status_code: respStatus,
-      headers: res.response.headers || {},
-      body: res.response.body !== undefined ? res.response.body : null,
+      headers: (rawResp.headers as Record<string, string>) || {},
+      body: rawResp.body !== undefined ? (rawResp.body as string | null) : null,
       sizeBytes,
       size_bytes: sizeBytes,
-      truncated: Boolean(res.response.truncated),
+      truncated: Boolean(rawResp.truncated),
     }
   }
+
+  const reqObj = (res.request && typeof res.request === 'object' ? res.request : {}) as JsonRecord
 
   return {
     success: Boolean(res.success),
@@ -273,12 +262,12 @@ export function normalizeTestResult(res: any): EndpointTestResult {
     status_code: statusCode,
     latencyMs,
     latency_ms: latencyMs,
-    error: res.error || null,
+    error: (res.error as string | null) || null,
     request: {
-      url: res.request?.url || '',
-      method: (res.request?.method || 'POST').toUpperCase(),
-      headers: res.request?.headers || {},
-      payload: res.request?.payload !== undefined ? res.request.payload : null,
+      url: String(reqObj.url || ''),
+      method: String(reqObj.method || 'POST').toUpperCase(),
+      headers: (reqObj.headers as Record<string, string>) || {},
+      payload: reqObj.payload !== undefined ? reqObj.payload : null,
     },
     response: responseData,
     testedAt,
@@ -304,13 +293,13 @@ export async function testEndpoint(input: EndpointTestInput): Promise<EndpointTe
   if (input.body !== undefined) payload.body = input.body
   if (input.secret) payload.secret = input.secret
 
-  let rawRes: any
+  let rawRes: unknown
   if (endpointId) {
     payload.endpointId = endpointId
     payload.endpoint_id = endpointId
-    rawRes = await apiClient.post<any>(`/endpoints/${endpointId}/test`, payload)
+    rawRes = await apiClient.post<unknown>(`/endpoints/${endpointId}/test`, payload)
   } else {
-    rawRes = await apiClient.post<any>('/endpoints/test', payload)
+    rawRes = await apiClient.post<unknown>('/endpoints/test', payload)
   }
 
   return normalizeTestResult(rawRes)

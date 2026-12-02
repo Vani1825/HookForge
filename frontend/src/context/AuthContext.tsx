@@ -138,8 +138,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const switchWorkspace = async (workspaceId: string) => {
     const session = await authApi.switchActiveWorkspace(workspaceId)
-    setCurrentWorkspace(session.currentWorkspace)
-    setWorkspaces(session.workspaces || [session.currentWorkspace])
+    if (session?.currentWorkspace) {
+      setCurrentWorkspace(session.currentWorkspace)
+    }
+    if (Array.isArray(session?.workspaces) && session.workspaces.length > 0) {
+      setWorkspaces(session.workspaces)
+    }
   }
 
   const resolvedUser = isDemoActive ? DEMO_USER : user

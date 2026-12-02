@@ -11,6 +11,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiKeyAuth } from './middleware/auth.js';
 import { optionalSessionAuth } from './middleware/sessionAuth.js';
 import { corsMiddleware } from './middleware/cors.js';
+import { csrfProtection } from './middleware/csrfProtection.js';
 import {
   authRateLimiter,
   tenantRateLimiter,
@@ -53,6 +54,9 @@ app.use(corsMiddleware);
 
 // Cookie parser for browser sessions
 app.use(cookieParser());
+
+// CSRF & origin protection for cookie-authenticated state-changing requests
+app.use(csrfProtection);
 
 // Health check route (no authentication required; rate-limited per IP before database access)
 app.use('/health', healthRateLimiter(), healthRouter);

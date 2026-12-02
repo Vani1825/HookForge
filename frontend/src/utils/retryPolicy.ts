@@ -1,3 +1,5 @@
+import type { RetryPolicy, RetryStrategy } from '../types'
+
 export interface RetryPolicyFormData {
   retryStrategy: 'EXPONENTIAL' | 'FIXED'
   retryMaxAttempts: string | number
@@ -88,5 +90,132 @@ export function validateRetryPolicyForm(values: RetryPolicyFormData): {
       retryMaxDelayMs: isNaN(maxDelayMs) ? 3600000 : maxDelayMs,
       retryBackoffMultiplier: isNaN(backoffMultiplier) ? 2.0 : backoffMultiplier,
     },
+  }
+}
+
+type JsonRecord = Record<string, unknown>
+
+function parseRetryStrategy(value: unknown): RetryStrategy {
+  const normalized = String(value || 'EXPONENTIAL').trim().toUpperCase()
+  return normalized === 'FIXED' ? 'FIXED' : 'EXPONENTIAL'
+}
+
+export function extractRetryPolicy(raw: JsonRecord): {
+  retryStrategy: RetryStrategy
+  retryMaxAttempts: number
+  retryBaseDelayMs: number
+  retryMaxDelayMs: number
+  retryBackoffMultiplier: number
+  retryPolicy: RetryPolicy
+} {
+  const nestedPolicy =
+    raw.retryPolicy && typeof raw.retryPolicy === 'object'
+      ? (raw.retryPolicy as JsonRecord)
+      : raw.retry_policy && typeof raw.retry_policy === 'object'
+        ? (raw.retry_policy as JsonRecord)
+        : undefined
+
+  const retryStrategy = parseRetryStrategy(
+    raw.retry_strategy ?? raw.retryStrategy ?? nestedPolicy?.strategy
+  )
+
+  const retryMaxAttempts = Number(
+    raw.retry_max_attempts ?? raw.retryMaxAttempts ?? nestedPolicy?.maxAttempts ?? 8
+  )
+
+  const retryBaseDelayMs = Number(
+    raw.retry_base_delay_ms ??
+      raw.retryBaseDelayMs ??
+      raw.retry_delay_ms ??
+      raw.retryDelayMs ??
+      nestedPolicy?.baseDelayMs ??
+      5000
+  )
+
+  const defaultMaxDelay = retryStrategy === 'FIXED' ? retryBaseDelayMs : 3600000
+  const retryMaxDelayMs = Number(
+    raw.retry_max_delay_ms ??
+      raw.retryMaxDelayMs ??
+      nestedPolicy?.maxDelayMs ??
+      defaultMaxDelay
+  )
+
+  const defaultMultiplier = retryStrategy === 'FIXED' ? 1.0 : 2.0
+  const retryBackoffMultiplier = Number(
+    raw.retry_backoff_multiplier ??
+      raw.retryBackoffMultiplier ??
+      nestedPolicy?.backoffMultiplier ??
+      defaultMultiplier
+  )
+
+  return {
+    retryStrategy,
+    retryMaxAttempts,
+    retryBaseDelayMs,
+    retryMaxDelayMs,
+    retryBackoffMultiplier,
+    retryPolicy: {
+      strategy: retryStrategy,
+      maxAttempts: retryMaxAttempts,
+      baseDelayMs: retryBaseDelayMs,
+      maxDelayMs: retryMaxDelayMs,
+      backoffMultiplier: retryBackoffMultiplier,
+    },
+  }
+}
+
+export interface RetryPolicyInputLike {
+  retryStrategy?: RetryStrategy
+  retry_strategy?: RetryStrategy
+  retryMaxAttempts?: number
+  retry_max_attempts?: number
+  retryBaseDelayMs?: number
+  retry_base_delay_ms?: number
+  retryDelayMs?: number
+  retry_delay_ms?: number
+  retryMaxDelayMs?: number
+  retry_max_delay_ms?: number
+  retryBackoffMultiplier?: number
+  retry_backoff_multiplier?: number
+  retryPolicy?: Partial<RetryPolicy>
+  retry_policy?: Partial<RetryPolicy>
+}
+
+export function applyRetryPolicyPayload(
+  payload: Record<string, unknown>,
+  input: RetryPolicyInputLike
+): void {
+  const nested = input.retryPolicy ?? input.retry_policy
+  const strategy = input.retryStrategy ?? input.retry_strategy ?? nested?.strategy
+  const maxAttempts = input.retryMaxAttempts ?? input.retry_max_attempts ?? nested?.maxAttempts
+  const baseDelay =
+    input.retryBaseDelayMs ??
+    input.retry_base_delay_ms ??
+    input.retryDelayMs ??
+    input.retry_delay_ms ??
+    nested?.baseDelayMs
+  const maxDelay = input.retryMaxDelayMs ?? input.retry_max_delay_ms ?? nested?.maxDelayMs
+  const multiplier =
+    input.retryBackoffMultiplier ?? input.retry_backoff_multiplier ?? nested?.backoffMultiplier
+
+  if (strategy !== undefined) {
+    payload.retryStrategy = strategy
+    payload.retry_strategy = strategy
+  }
+  if (maxAttempts !== undefined) {
+    payload.retryMaxAttempts = maxAttempts
+    payload.retry_max_attempts = maxAttempts
+  }
+  if (baseDelay !== undefined) {
+    payload.retryBaseDelayMs = baseDelay
+    payload.retry_base_delay_ms = baseDelay
+  }
+  if (maxDelay !== undefined) {
+    payload.retryMaxDelayMs = maxDelay
+    payload.retry_max_delay_ms = maxDelay
+  }
+  if (multiplier !== undefined) {
+    payload.retryBackoffMultiplier = multiplier
+    payload.retry_backoff_multiplier = multiplier
   }
 }

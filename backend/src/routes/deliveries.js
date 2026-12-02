@@ -13,6 +13,7 @@ import express from 'express';
 import { query, param, body, validationResult } from 'express-validator';
 import { TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
 import deliveryService from '../services/delivery/deliveryService.js';
+import { buildDeliveryLogs } from '../services/delivery/deliveryLogsBuilder.js';
 import { deliveryState } from '../domain/deliveryState.js';
 import { IllegalStateTransitionError } from '../domain/errors/illegalStateTransitionError.js';
 import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
@@ -20,6 +21,14 @@ import { recordAuditEvent, AUDIT_ACTIONS } from '../services/security/auditServi
 
 const router = express.Router();
 router.use(enforceTenantIsolation);
+
+function sendValidationErrors(res, errors) {
+  return res.status(400).json({
+    error: 'Validation Error',
+    message: errors.array().map((e) => e.msg).join(', '),
+    errors: errors.array(),
+  });
+}
 
 function formatDeliveryPayload(d) {
   return {
@@ -228,7 +237,7 @@ async function handleCancel(req, res, next) {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ errors: errors.array() });
+      return sendValidationErrors(res, errors);
     }
 
     const deliveryId = req.params.id;
@@ -313,14 +322,34 @@ router.get(
       .optional()
       .isUUID()
       .withMessage('event_id must be a valid UUID'),
+    query('eventId')
+      .optional()
+      .isUUID()
+      .withMessage('eventId must be a valid UUID'),
     query('created_after')
       .optional()
       .isISO8601()
       .withMessage('created_after must be a valid ISO 8601 date'),
+    query('from')
+      .optional()
+      .isISO8601()
+      .withMessage('from must be a valid ISO 8601 date'),
+    query('startDate')
+      .optional()
+      .isISO8601()
+      .withMessage('startDate must be a valid ISO 8601 date'),
     query('created_before')
       .optional()
       .isISO8601()
       .withMessage('created_before must be a valid ISO 8601 date'),
+    query('to')
+      .optional()
+      .isISO8601()
+      .withMessage('to must be a valid ISO 8601 date'),
+    query('endDate')
+      .optional()
+      .isISO8601()
+      .withMessage('endDate must be a valid ISO 8601 date'),
     query('q')
       .optional()
       .isString()
@@ -334,11 +363,7 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({
-          error: 'Validation Error',
-          message: errors.array().map((e) => e.msg).join(', '),
-          errors: errors.array(),
-        });
+        return sendValidationErrors(res, errors);
       }
 
       const tenantId = req.tenantId || req[TENANT_ID_ATTRIBUTE];
@@ -369,9 +394,11 @@ router.get(
 
       const filters = {
         endpoint_id: req.query.endpoint_id || req.query.endpointId || null,
-        event_id: req.query.event_id || null,
-        created_after: req.query.created_after || null,
-        created_before: req.query.created_before || null,
+        event_id: req.query.event_id || req.query.eventId || null,
+        created_after:
+          req.query.created_after || req.query.from || req.query.startDate || null,
+        created_before:
+          req.query.created_before || req.query.to || req.query.endDate || null,
         q: req.query.q || req.query.search || null,
       };
 
@@ -844,7 +871,7 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendValidationErrors(res, errors);
       }
 
       const deliveryId = req.params.id;
@@ -887,7 +914,7 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendValidationErrors(res, errors);
       }
 
       const deliveryId = req.params.id;
@@ -927,7 +954,7 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendValidationErrors(res, errors);
       }
 
       const deliveryId = req.params.id;
@@ -942,16 +969,26 @@ router.get(
         });
       }
 
+      const logs = Array.isArray(delivery.logs) ? delivery.logs : buildDeliveryLogs(delivery);
+      const attemptCount =
+        delivery.attemptCount ??
+        delivery.attempt_count ??
+        delivery.retry?.attemptCount ??
+        (Array.isArray(delivery.attempts) ? delivery.attempts.length : 0);
+
       res.json({
         deliveryId,
         delivery_id: deliveryId,
         state: delivery.state?.toString() || delivery.state,
+        attemptCount,
+        attempt_count: attemptCount,
         endpoint: delivery.endpoint || null,
         event: delivery.event || null,
         lifecycle: delivery.lifecycle || null,
         retry: delivery.retry || null,
         diagnostics: delivery.diagnostics || null,
         attempts: delivery.attempts || [],
+        logs,
       });
     } catch (error) {
       next(error);
@@ -978,7 +1015,7 @@ router.post(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendValidationErrors(res, errors);
       }
 
       const deliveryId = req.params.id;

@@ -2,6 +2,7 @@ import { apiClient } from './client'
 import type {
   ApiKeyItem,
   AuthSession,
+  WorkspaceSwitchResponse,
   RegisterInput,
   LoginInput,
   WorkspaceMember,
@@ -49,9 +50,9 @@ export async function fetchCurrentUser(): Promise<AuthSession> {
   return apiClient.get<AuthSession>('/auth/me')
 }
 
-export async function switchActiveWorkspace(workspaceId: string): Promise<AuthSession> {
-  const res = await apiClient.post<AuthSession>('/auth/switch-workspace', { workspaceId })
-  if (res.currentWorkspace?.id && typeof window !== 'undefined') {
+export async function switchActiveWorkspace(workspaceId: string): Promise<WorkspaceSwitchResponse> {
+  const res = await apiClient.post<WorkspaceSwitchResponse>('/auth/switch-workspace', { workspaceId })
+  if (res?.currentWorkspace?.id && typeof window !== 'undefined') {
     window.localStorage.setItem('hookforge_workspace_id', res.currentWorkspace.id)
   }
   return res

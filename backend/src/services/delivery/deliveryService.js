@@ -30,6 +30,8 @@ import {
   sanitizeHeaders,
   sanitizeResponseBody,
 } from '../../utils/redaction.js';
+import { extractEventType } from '../../utils/eventType.js';
+import { buildDeliveryLogs } from './deliveryLogsBuilder.js';
 
 /**
  * Get deliveries for an event (tenant-scoped).
@@ -155,11 +157,7 @@ function formatDetailedDelivery(delivery, attempts = [], event = null, endpoint 
           : event.payloadJson ||
             (typeof event.payload === 'string' ? JSON.parse(event.payload) : event.payload);
       eventPayload = redactSensitiveData(rawPayload);
-      eventType =
-        rawPayload?.type ||
-        rawPayload?.event ||
-        rawPayload?.event_type ||
-        null;
+      eventType = extractEventType(rawPayload);
     } catch {
       eventPayload = null;
     }
@@ -330,6 +328,7 @@ function formatDetailedDelivery(delivery, attempts = [], event = null, endpoint 
     diagnostics: {
       lastError: sanitizeErrorMessage(delivery.lastError),
       last_error: sanitizeErrorMessage(delivery.lastError),
+      category: failureCategory,
       failureCategory,
       failure_category: failureCategory,
       recommendation,
@@ -437,7 +436,21 @@ export async function getDeliveryAttempts(deliveryId, tenantId) {
  * @returns {Promise<Object|null>}
  */
 export async function getDeliveryLogs(deliveryId, tenantId) {
-  return await getDeliveryById(deliveryId, tenantId);
+  const detailed = await getDeliveryById(deliveryId, tenantId);
+  if (!detailed) return null;
+
+  const logs = buildDeliveryLogs(detailed);
+  const attemptCount =
+    detailed.attemptCount ??
+    detailed.attempt_count ??
+    (Array.isArray(detailed.attempts) ? detailed.attempts.length : 0);
+
+  return {
+    ...detailed,
+    attemptCount,
+    attempt_count: attemptCount,
+    logs,
+  };
 }
 
 /**
@@ -1071,6 +1084,7 @@ export default {
   getDeliveryById,
   getDeliveryAttempts,
   getDeliveryLogs,
+  buildDeliveryLogs,
   replayDelivery,
   resendDelivery,
   scheduleDelivery,

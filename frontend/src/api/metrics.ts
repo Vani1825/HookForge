@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type { OverviewMetrics, TimeSeriesDataPoint, StatusDistribution, WorkerHealth, QueueMetrics } from '../types'
+import { normalizeWorkerHealth } from '../utils/healthStatus'
 
 export interface MetricsQueryParams {
   created_after?: string
@@ -47,8 +48,8 @@ export const fetchOverviewMetrics = fetchSystemMetrics
 export async function fetchTimeSeriesMetrics(params?: MetricsQueryParams): Promise<TimeSeriesDataPoint[]> {
   const p = toParams(params)
   const res = p
-    ? await apiClient.get<any>('/metrics/timeseries', { params: p })
-    : await apiClient.get<any>('/metrics/timeseries')
+    ? await apiClient.get<TimeSeriesDataPoint[] | { timeSeries?: TimeSeriesDataPoint[] }>('/metrics/timeseries', { params: p })
+    : await apiClient.get<TimeSeriesDataPoint[] | { timeSeries?: TimeSeriesDataPoint[] }>('/metrics/timeseries')
   return Array.isArray(res) ? res : res?.timeSeries || []
 }
 
@@ -58,8 +59,8 @@ export async function fetchTimeSeriesMetrics(params?: MetricsQueryParams): Promi
 export async function fetchStatusDistribution(params?: MetricsQueryParams): Promise<StatusDistribution[]> {
   const p = toParams(params)
   const res = p
-    ? await apiClient.get<any>('/metrics/distribution', { params: p })
-    : await apiClient.get<any>('/metrics/distribution')
+    ? await apiClient.get<StatusDistribution[] | { statusDistribution?: StatusDistribution[] }>('/metrics/distribution', { params: p })
+    : await apiClient.get<StatusDistribution[] | { statusDistribution?: StatusDistribution[] }>('/metrics/distribution')
   return Array.isArray(res) ? res : res?.statusDistribution || []
 }
 
@@ -67,7 +68,8 @@ export async function fetchStatusDistribution(params?: MetricsQueryParams): Prom
  * Fetch real-time worker health, concurrency, and telemetry from GET /metrics/workers.
  */
 export async function fetchWorkerHealth(): Promise<WorkerHealth> {
-  return apiClient.get<WorkerHealth>('/metrics/workers')
+  const res = await apiClient.get<WorkerHealth>('/metrics/workers')
+  return normalizeWorkerHealth(res) || { status: 'unknown' }
 }
 
 /**

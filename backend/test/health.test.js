@@ -1,35 +1,29 @@
 /**
- * Tests for health endpoint (requires running database)
- * This is an integration test that should be run with a test database.
+ * Tests for health endpoint (requires running isolated PostgreSQL test database).
+ * Excluded from unit test runs (`npm run test:unit`); executed via `npm run test:integration`.
  */
 
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import app from '../src/app.js';
+import config from '../src/config/index.js';
+import { query } from '../src/config/database.js';
+import { assertIsolatedTestDatabase } from './setup/testDbEnv.js';
 
 describe('Health Endpoint', () => {
-  it('should return 200 and health status when database is available', async () => {
-    // This test requires a running database
-    // Skip if DATABASE_URL is not set (CI environment)
-    if (!process.env.DATABASE_URL && !process.env.DATABASE_HOST) {
-      console.log('Skipping health test: no database configured');
-      return;
-    }
+  it('should return 200 and health status connected to isolated test database', async () => {
+    const activeDb = await assertIsolatedTestDatabase(query);
+    expect(activeDb).toBe(config.database.database);
+    expect(activeDb).not.toBe('webhooks');
 
     const response = await request(app).get('/health');
 
-    // Response might be 200 or 503 depending on database availability
-    expect([200, 503]).toContain(response.status);
-
-    if (response.status === 200) {
-      expect(response.body.status).toBe('up');
-      expect(response.body.timestamp).toBeDefined();
-      expect(response.body.checks).toBeDefined();
-      expect(response.body.checks.database).toBeDefined();
-    } else {
-      expect(response.body.status).toBe('down');
-      expect(response.body.checks.database.status).toBe('down');
-    }
+    expect(response.status).toBe(200);
+    expect(['up', 'degraded']).toContain(response.body.status);
+    expect(response.body.timestamp).toBeDefined();
+    expect(response.body.checks).toBeDefined();
+    expect(response.body.checks.database).toBeDefined();
+    expect(response.body.checks.database.status).toBe('up');
   });
 
   it('should return 404 for unknown paths', async () => {

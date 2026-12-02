@@ -12,10 +12,38 @@ import { isRedisHealthy } from '../config/redis.js';
 const router = Router();
 
 /**
+ * Derive overall platform health status from individual dependency checks.
+ *
+ * Semantics:
+ * - Primary database is critical: any non-'up' state means overall 'down' (HTTP 503).
+ * - Intentionally disabled optional components (e.g. redis === 'disabled') stay 'up'.
+ * - Configured optional failures (redis === 'down') or degraded/stopped delivery
+ *   worker telemetry result in 'degraded' (HTTP 200).
+ */
+export function deriveOverallHealthStatus({ databaseStatus, workerStatus, redisStatus }) {
+  if (databaseStatus !== 'up') {
+    return 'down';
+  }
+  if (
+    workerStatus === 'down' ||
+    workerStatus === 'degraded' ||
+    workerStatus === 'unavailable' ||
+    workerStatus === 'stopped' ||
+    workerStatus === 'unhealthy'
+  ) {
+    return 'degraded';
+  }
+  if (redisStatus === 'down') {
+    return 'degraded';
+  }
+  return 'up';
+}
+
+/**
  * GET /health
  * Returns health status including database connectivity, Redis, and worker status
  */
-router.get('/', async (req, res, next) => {
+router.get('/', async (req, res) => {
   try {
     // Check database connection and Redis status in parallel
     const [dbResult, redisCheck] = await Promise.all([
@@ -23,7 +51,36 @@ router.get('/', async (req, res, next) => {
       isRedisHealthy().catch((err) => ({ status: 'down', error: err?.message })),
     ]);
 
-    const dbStatus = dbResult.rows[0] ? 'up' : 'down';
+    const dbStatus = dbResult?.rows?.[0] ? 'up' : 'down';
+    const workerTelemetry = typeof getWorkerStatus === 'function' ? getWorkerStatus() : null;
+
+    if (dbStatus !== 'up') {
+      return res.status(503).json({
+        status: 'down',
+        timestamp: new Date().toISOString(),
+        checks: {
+          database: {
+            status: 'down',
+            error: 'Primary database check returned no result',
+          },
+          worker: {
+            status: 'down',
+            isRunning: false,
+            error: 'Primary database unavailable; delivery workers cannot claim leases',
+            activeWorkers: 0,
+            currentlyProcessing: 0,
+            concurrencyLimit: workerTelemetry?.concurrencyLimit ?? null,
+            availableSlots: 0,
+            lastHeartbeat: workerTelemetry?.lastHeartbeat ?? null,
+            uptimeSeconds: 0,
+            successfulJobs: workerTelemetry?.successfulJobs ?? 0,
+            failedJobs: workerTelemetry?.failedJobs ?? 0,
+            isStale: Boolean(workerTelemetry?.isStale),
+          },
+          redis: redisCheck,
+        },
+      });
+    }
 
     // Query active in-flight deliveries count from PostgreSQL queue
     let inFlightCount = 0;
@@ -36,11 +93,9 @@ router.get('/', async (req, res, next) => {
       // Table may not yet be initialized
     }
 
-    const workerTelemetry = typeof getWorkerStatus === 'function' ? getWorkerStatus() : null;
     const isWorkerRunning = Boolean(workerTelemetry?.isRunning);
-
-    // If dispatcher is running without being stale and DB is up, worker is healthy
-    const isWorkerStale = Boolean(workerTelemetry?.isStale);
+    const staleWorkersCount = workerTelemetry?.staleWorkersCount ?? 0;
+    const isWorkerStale = Boolean(workerTelemetry?.isStale || staleWorkersCount > 0);
     const workerHealthStatus =
       isWorkerRunning && dbStatus === 'up' && !isWorkerStale
         ? 'up'
@@ -48,8 +103,14 @@ router.get('/', async (req, res, next) => {
           ? 'degraded'
           : 'down';
 
-    res.json({
-      status: 'up',
+    const overallStatus = deriveOverallHealthStatus({
+      databaseStatus: dbStatus,
+      workerStatus: workerHealthStatus,
+      redisStatus: redisCheck?.status,
+    });
+
+    return res.json({
+      status: overallStatus,
       timestamp: new Date().toISOString(),
       checks: {
         database: {
@@ -57,13 +118,20 @@ router.get('/', async (req, res, next) => {
         },
         worker: {
           status: workerHealthStatus,
+          isRunning: isWorkerRunning,
           activeWorkers: isWorkerRunning ? (workerTelemetry?.activeWorkers ?? null) : 0,
           currentlyProcessing: Math.max(inFlightCount, workerTelemetry?.currentlyProcessing ?? 0),
+          concurrencyLimit: workerTelemetry?.concurrencyLimit ?? null,
+          availableSlots: isWorkerRunning ? (workerTelemetry?.availableSlots ?? null) : 0,
           lastHeartbeat: workerTelemetry?.lastHeartbeat ?? null,
+          heartbeatAgeMs: workerTelemetry?.heartbeatAgeMs ?? null,
+          startedAt: workerTelemetry?.startedAt ?? null,
           uptimeSeconds: workerTelemetry?.uptimeSeconds ?? 0,
+          totalProcessed: workerTelemetry?.totalProcessed ?? 0,
           successfulJobs: workerTelemetry?.successfulJobs ?? 0,
           failedJobs: workerTelemetry?.failedJobs ?? 0,
           isStale: isWorkerStale,
+          staleWorkersCount,
         },
         redis: redisCheck,
       },
@@ -71,7 +139,7 @@ router.get('/', async (req, res, next) => {
   } catch (error) {
     logger.error('Health check failed', { error: error.message });
     const redisCheck = await isRedisHealthy().catch(() => ({ status: 'down' }));
-    res.status(503).json({
+    return res.status(503).json({
       status: 'down',
       timestamp: new Date().toISOString(),
       checks: {
@@ -81,6 +149,7 @@ router.get('/', async (req, res, next) => {
         },
         worker: {
           status: 'down',
+          isRunning: false,
           error: error.message,
           activeWorkers: 0,
           currentlyProcessing: 0,

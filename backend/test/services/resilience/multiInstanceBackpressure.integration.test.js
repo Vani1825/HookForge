@@ -20,6 +20,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import crypto from 'crypto';
 import { query, transaction } from '../../../src/config/database.js';
+import { assertIsolatedTestDatabase } from '../../setup/testDbEnv.js';
 import { ingest } from '../../../src/services/ingest/eventIngestService.js';
 import backpressureService, {
   setBackpressureConfig,
@@ -35,7 +36,17 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
   let endpoint1Id;
   let endpoint2Id;
 
+  async function cleanTestTables() {
+    await assertIsolatedTestDatabase(query);
+    await query(`DELETE FROM delivery_attempts`);
+    await query(`DELETE FROM deliveries`);
+    await query(`DELETE FROM events`);
+    await query(`DELETE FROM endpoints`);
+    await query(`DELETE FROM tenants`);
+  }
+
   beforeAll(async () => {
+    await assertIsolatedTestDatabase(query);
     // Ensure clean state before suite
     resetBackpressureConfig();
     clearCache();
@@ -44,12 +55,7 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
   afterAll(async () => {
     resetBackpressureConfig();
     clearCache();
-    // Cleanup created test records
-    await query(`DELETE FROM delivery_attempts`);
-    await query(`DELETE FROM deliveries`);
-    await query(`DELETE FROM events`);
-    await query(`DELETE FROM endpoints`);
-    await query(`DELETE FROM tenants`);
+    await cleanTestTables();
   });
 
   beforeEach(async () => {
@@ -57,11 +63,7 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
     clearCache();
 
     // Clean deliveries, events, endpoints, and tenants for fresh test isolation
-    await query(`DELETE FROM delivery_attempts`);
-    await query(`DELETE FROM deliveries`);
-    await query(`DELETE FROM events`);
-    await query(`DELETE FROM endpoints`);
-    await query(`DELETE FROM tenants`);
+    await cleanTestTables();
 
     // Create 2 test tenants
     const key1 = 'key_tenant_1_' + Date.now() + '_' + Math.random();
@@ -528,6 +530,7 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
 
     // Start a transaction that locks active endpoints
     let deactivationOrder = [];
+    let deactivationPromise;
     await transaction(async (client) => {
       const activeIds = await (await import('../../../src/repositories/jdbc/eventRepository.js')).default
         .findActiveEndpointIdsForUpdate(tenant1Id, client);
@@ -535,7 +538,7 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
 
       // In a concurrent connection, attempt to deactivate secondEpId
       // In PostgreSQL, this UPDATE must wait until the current transaction commits
-      query(
+      deactivationPromise = query(
         `UPDATE endpoints SET active = false WHERE id = $1`,
         [secondEpId]
       ).then(() => {
@@ -550,8 +553,8 @@ describe('Multi-Instance Distributed Backpressure Integration Tests', { timeout:
       // When this transaction completes and commits, row locks are released
     });
 
-    // Wait for the blocked update to finish
-    await new Promise((r) => setTimeout(r, 50));
+    // Wait deterministically for the blocked update to finish after commit
+    await deactivationPromise;
     expect(deactivationOrder).toEqual(['ingestion_committing', 'deactivation_committed']);
 
     // Now the endpoint is inactive

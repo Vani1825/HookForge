@@ -2,6 +2,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { checkBackendHealth } from '../api/health'
 import { apiClient, formatErrorMessage } from '../api/client'
 import {
+  deriveBackendHealthError,
+  deriveOverallHealthStatus,
+  normalizeWorkerHealth,
+} from '../utils/healthStatus'
+import {
   isDemoModeAllowed,
   resolveInitialAppMode,
   STORAGE_KEY_BASE_URL,
@@ -94,7 +99,7 @@ interface AppContextValue {
     getDeliveryById: (id: string) => Promise<Delivery | undefined>
     getDeliveryAttempts: (id: string) => Promise<DeliveryAttemptsResponse>
     getDeliveryLogs: (id: string) => Promise<DeliveryLogsResponse>
-    getDeadLetters: () => Promise<Delivery[]>
+    getDeadLetters: (filter?: deliveriesApi.DeadLetterFetchOptions) => Promise<deliveriesApi.PaginatedList<Delivery>>
     replayDelivery: (id: string) => Promise<{ success: boolean; message: string; delivery?: Delivery }>
     resendDelivery: (id: string, options?: ResendDeliveryOptions) => Promise<ResendDeliveryResult>
     scheduleDelivery: (data: ScheduleDeliveryInput) => Promise<Delivery>
@@ -214,13 +219,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (demoModeAllowed && mode === 'demo') {
       try {
         const res = await checkBackendHealth()
-        if (res.status === 'up') {
+        const normalizedChecks = res.checks
+          ? {
+            ...res.checks,
+            worker: normalizeWorkerHealth(res.checks.worker),
+          }
+          : undefined
+        const derivedStatus = deriveOverallHealthStatus({
+          ...res,
+          checks: normalizedChecks,
+        })
+        if (derivedStatus === 'up' || derivedStatus === 'degraded') {
           const liveInDemoState: BackendHealthState = {
-            status: 'up',
+            status: derivedStatus,
             timestamp: res.timestamp,
-            checks: res.checks,
-            database: res.checks?.database,
-            redis: res.checks?.redis,
+            checks: normalizedChecks,
+            database: normalizedChecks?.database,
+            redis: normalizedChecks?.redis,
+            error: deriveBackendHealthError({ ...res, checks: normalizedChecks }),
           }
           if (seq === healthCheckSeqRef.current) {
             setBackendHealth(liveInDemoState)
@@ -252,19 +268,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     try {
       const res = await checkBackendHealth()
-      const redisStatus = res.checks?.redis?.status
-      const dbStatus = res.checks?.database?.status
-      const overallStatus =
-        res.status ||
-        (dbStatus === 'up' ? (redisStatus === 'down' ? 'degraded' : 'up') : 'down')
+      const normalizedChecks = res.checks
+        ? {
+          ...res.checks,
+          worker: normalizeWorkerHealth(res.checks.worker),
+        }
+        : undefined
+      const overallStatus = deriveOverallHealthStatus({
+        ...res,
+        checks: normalizedChecks,
+      })
 
       const nextState: BackendHealthState = {
         status: overallStatus,
         timestamp: res.timestamp,
-        checks: res.checks,
-        database: res.checks?.database,
-        redis: res.checks?.redis,
-        error: res.checks?.database?.error || res.checks?.worker?.error || res.checks?.redis?.error,
+        checks: normalizedChecks,
+        database: normalizedChecks?.database,
+        redis: normalizedChecks?.redis,
+        error: deriveBackendHealthError({ ...res, checks: normalizedChecks }),
       }
       if (seq === healthCheckSeqRef.current) {
         setBackendHealth(nextState)
@@ -277,17 +298,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? (err.details as { status?: BackendHealthState['status']; timestamp?: string; checks?: BackendHealthState['checks'] })
           : null
 
+      const detailChecks = details?.checks
+        ? {
+          ...details.checks,
+          worker: normalizeWorkerHealth(details.checks.worker),
+        }
+        : undefined
+      const fallbackStatus = details
+        ? deriveOverallHealthStatus({
+          status: details.status === 'checking' ? undefined : details.status,
+          checks: detailChecks,
+        })
+        : 'down'
+
       const nextState: BackendHealthState = {
-        status: details?.status === 'degraded' ? 'degraded' : 'down',
-        error: errorMsg,
+        status: fallbackStatus,
+        error:
+          deriveBackendHealthError({ checks: detailChecks }) ||
+          errorMsg,
         timestamp: details?.timestamp || new Date().toISOString(),
-        checks: details?.checks || {
+        checks: detailChecks || {
           database: { status: 'down', error: errorMsg },
           worker: { status: 'unavailable', error: errorMsg },
           redis: { status: 'down', error: errorMsg },
         },
-        database: details?.checks?.database || { status: 'down', error: errorMsg },
-        redis: details?.checks?.redis || { status: 'down', error: errorMsg },
+        database: detailChecks?.database || { status: 'down', error: errorMsg },
+        redis: detailChecks?.redis || { status: 'down', error: errorMsg },
       }
       if (seq === healthCheckSeqRef.current) {
         setBackendHealth(nextState)
@@ -318,303 +354,303 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const service = useMemo(
     () => ({
       getEndpoints: async (): Promise<Endpoint[]> => {
-      if (mode === 'demo') {
-        return mockStore.getEndpoints()
-      }
-      return endpointsApi.fetchEndpoints()
-    },
-
-    createEndpoint: async (data: endpointsApi.CreateEndpointInput): Promise<Endpoint> => {
-      if (mode === 'demo') {
-        return mockStore.createEndpoint(data)
-      }
-      return endpointsApi.createEndpoint(data)
-    },
-
-    updateEndpoint: async (id: string, data: endpointsApi.UpdateEndpointInput): Promise<Endpoint> => {
-      if (mode === 'demo') {
-        const updated = mockStore.updateEndpoint(id, data)
-        if (!updated) throw new Error('Endpoint not found in mock store')
-        return updated
-      }
-      return endpointsApi.updateEndpoint(id, data)
-    },
-
-    toggleEndpoint: async (id: string, active: boolean): Promise<Endpoint> => {
-      if (mode === 'demo') {
-        const toggled = mockStore.toggleEndpoint(id)
-        if (!toggled) throw new Error('Endpoint not found')
-        return toggled
-      }
-      return endpointsApi.toggleEndpointActive(id, active)
-    },
-
-    deleteEndpoint: async (id: string): Promise<{ success: boolean }> => {
-      if (mode === 'demo') {
-        const deleted = mockStore.deleteEndpoint(id)
-        if (!deleted) throw new Error('Endpoint not found in mock store')
-        return { success: true }
-      }
-      return endpointsApi.deleteEndpoint(id)
-    },
-
-    testEndpoint: async (input: endpointsApi.EndpointTestInput): Promise<EndpointTestResult> => {
-      if (mode === 'demo') {
-        return mockStore.testEndpoint(input)
-      }
-      return endpointsApi.testEndpoint(input)
-    },
-
-    getEvents: async (filter?: eventsApi.EventQueryParams): Promise<deliveriesApi.PaginatedList<WebhookEvent>> => {
-      if (mode === 'demo') {
-        return mockStore.getEvents(filter)
-      }
-      return eventsApi.fetchEvents(filter)
-    },
-
-    getEventById: async (id: string): Promise<WebhookEvent | undefined> => {
-      if (mode === 'demo') {
-        return mockStore.getEvent(id)
-      }
-      return eventsApi.fetchEventById(id)
-    },
-
-    ingestEvent: async (data: eventsApi.IngestEventInput) => {
-      if (mode === 'demo') {
-        return mockStore.ingestEvent(data)
-      }
-      return eventsApi.ingestEvent(data)
-    },
-
-    getDeliveries: async (filter?: deliveriesApi.DeliveryQueryParams & { search?: string }): Promise<deliveriesApi.PaginatedList<Delivery>> => {
-      if (mode === 'demo') {
-        return mockStore.getDeliveries(filter)
-      }
-      return deliveriesApi.fetchDeliveries(filter)
-    },
-
-    getDeliveryById: async (id: string): Promise<Delivery | undefined> => {
-      if (mode === 'demo') {
-        return mockStore.getDelivery(id)
-      }
-      return deliveriesApi.fetchDeliveryById(id)
-    },
-
-    getDeliveryAttempts: async (id: string): Promise<DeliveryAttemptsResponse> => {
-      if (mode === 'demo') {
-        return mockStore.getDeliveryAttempts(id)
-      }
-      return deliveriesApi.fetchDeliveryAttempts(id)
-    },
-
-    getDeliveryLogs: async (id: string): Promise<DeliveryLogsResponse> => {
-      if (mode === 'demo') {
-        return mockStore.getDeliveryLogs(id)
-      }
-      return deliveriesApi.fetchDeliveryLogs(id)
-    },
-
-    getDeadLetters: async (): Promise<Delivery[]> => {
-      if (mode === 'demo') {
-        return mockStore.getDeadLetters()
-      }
-      return deliveriesApi.fetchDeadLetterDeliveries()
-    },
-
-    replayDelivery: async (id: string) => {
-      if (mode === 'demo') {
-        return mockStore.replayDelivery(id)
-      }
-      return deliveriesApi.replayDelivery(id)
-    },
-
-    resendDelivery: async (id: string, options?: ResendDeliveryOptions): Promise<ResendDeliveryResult> => {
-      if (mode === 'demo') {
-        return mockStore.resendDelivery(id, options)
-      }
-      return deliveriesApi.resendDelivery(id, options)
-    },
-
-    scheduleDelivery: async (data: ScheduleDeliveryInput): Promise<Delivery> => {
-      if (mode === 'demo') {
-        return mockStore.scheduleDelivery(data)
-      }
-      return deliveriesApi.scheduleDelivery(data)
-    },
-
-    getScheduledDeliveries: async (filter?: deliveriesApi.DeliveryQueryParams): Promise<deliveriesApi.PaginatedList<Delivery>> => {
-      if (mode === 'demo') {
-        return mockStore.getScheduledDeliveries(filter)
-      }
-      return deliveriesApi.fetchScheduledDeliveries(filter)
-    },
-
-    getScheduledDeliveryById: async (id: string): Promise<Delivery | undefined> => {
-      if (mode === 'demo') {
-        return mockStore.getDelivery(id)
-      }
-      return deliveriesApi.fetchScheduledDeliveryById(id)
-    },
-
-    cancelScheduledDelivery: async (id: string) => {
-      if (mode === 'demo') {
-        return mockStore.cancelScheduledDelivery(id)
-      }
-      return deliveriesApi.cancelScheduledDelivery(id)
-    },
-
-    bulkReplayDeliveries: async (deliveryIds: string[]) => {
-      if (mode === 'demo') {
-        return mockStore.bulkReplayDeliveries(deliveryIds)
-      }
-      return deliveriesApi.bulkReplayDeliveries(deliveryIds)
-    },
-
-    getOverviewMetrics: async (filter?: metricsApi.MetricsQueryParams | string): Promise<OverviewMetrics> => {
-      const normalized = typeof filter === 'string' ? { range: filter } : filter
-      if (mode === 'demo') {
-        return mockStore.getOverviewMetrics(normalized)
-      }
-      return metricsApi.fetchOverviewMetrics(normalized)
-    },
-
-    getTimeSeriesMetrics: async (filter?: metricsApi.MetricsQueryParams | string): Promise<TimeSeriesDataPoint[]> => {
-      const normalized = typeof filter === 'string' ? { range: filter } : filter
-      if (mode === 'demo') {
-        return mockStore.getTimeSeriesMetrics(normalized)
-      }
-      return metricsApi.fetchTimeSeriesMetrics(normalized)
-    },
-
-    getStatusDistribution: async (filter?: metricsApi.MetricsQueryParams | string): Promise<StatusDistribution[]> => {
-      const normalized = typeof filter === 'string' ? { range: filter } : filter
-      if (mode === 'demo') {
-        return mockStore.getStatusDistribution(normalized)
-      }
-      return metricsApi.fetchStatusDistribution(normalized)
-    },
-
-    getTemplates: async (filter?: templatesApi.TemplateQueryParams): Promise<WebhookTemplate[]> => {
-      if (mode === 'demo') {
-        return mockStore.getTemplates(filter)
-      }
-      return templatesApi.fetchTemplates(filter)
-    },
-
-    getTemplateById: async (id: string): Promise<WebhookTemplate | undefined> => {
-      if (mode === 'demo') {
-        return mockStore.getTemplate(id)
-      }
-      return templatesApi.fetchTemplateById(id)
-    },
-
-    createTemplate: async (data: CreateTemplateInput): Promise<WebhookTemplate> => {
-      if (mode === 'demo') {
-        return mockStore.createTemplate(data)
-      }
-      return templatesApi.createTemplate(data)
-    },
-
-    updateTemplate: async (id: string, data: UpdateTemplateInput): Promise<WebhookTemplate> => {
-      if (mode === 'demo') {
-        const updated = mockStore.updateTemplate(id, data)
-        if (!updated) throw new Error('Template not found')
-        return updated
-      }
-      return templatesApi.updateTemplate(id, data)
-    },
-
-    deleteTemplate: async (id: string): Promise<{ success: boolean; id: string; message: string }> => {
-      if (mode === 'demo') {
-        const res = mockStore.deleteTemplate(id)
-        if (!res) throw new Error('Template not found')
-        return res
-      }
-      return templatesApi.deleteTemplate(id)
-    },
-
-    applyTemplate: async (id: string, overrides?: Record<string, unknown>): Promise<TemplateApplyResult> => {
-      if (mode === 'demo') {
-        return mockStore.applyTemplate(id, overrides)
-      }
-      return templatesApi.applyTemplate(id, overrides)
-    },
-
-    createEndpointFromTemplate: async (id: string, overrides?: Record<string, unknown>): Promise<Endpoint> => {
-      if (mode === 'demo') {
-        return mockStore.createEndpointFromTemplate(id, overrides)
-      }
-      return templatesApi.createEndpointFromTemplate(id, overrides)
-    },
-    getRedisMonitoring: async (): Promise<RedisMonitoringOverview> => {
-      if (mode === 'demo') {
-        return mockStore.getRedisMonitoring()
-      }
-      return monitoringApi.getRedisMonitoring()
-    },
-    getWorkerHealth: async (): Promise<WorkerHealth> => {
-      if (mode === 'demo') {
-        return {
-          status: 'healthy',
-          isRunning: true,
-          activeWorkers: 50,
-          currentlyProcessing: 0,
-          lastHeartbeat: new Date().toISOString(),
-          uptimeSeconds: 3600,
-          successfulJobs: 100,
-          failedJobs: 0,
+        if (mode === 'demo') {
+          return mockStore.getEndpoints()
         }
-      }
-      return metricsApi.fetchWorkerHealth()
-    },
-    getQueueMetrics: async (): Promise<QueueMetrics> => {
-      if (mode === 'demo') {
-        const m = mockStore.getOverviewMetrics()
-        const pendingCount = m.pendingCount ?? m.pendingDeliveries ?? 0
-        const inFlightCount = m.inFlightCount ?? m.currentlyProcessing ?? 0
-        const retryingCount = m.retryingCount ?? 0
-        const deadLetterCount = m.deadLetterCount ?? m.failedDeliveries ?? 0
-        const succeededCount = m.succeededDeliveries ?? 0
-        const failedCount = m.failedDeliveries ?? 0
-        const queueBacklog = m.queueBacklog ?? (pendingCount + retryingCount)
-        const currentlyProcessing = m.currentlyProcessing ?? inFlightCount
-        const totalDeliveries = m.totalDeliveries ?? 0
+        return endpointsApi.fetchEndpoints()
+      },
 
-        return {
-          totalQueued: totalDeliveries,
-          totalDeliveries,
-          pendingCount,
-          pendingDeliveries: pendingCount,
-          inFlightCount,
-          currentlyProcessing,
-          scheduledCount: 0,
-          scheduledDeliveries: 0,
-          retryingCount,
-          deadLetterCount,
-          failedDeliveries: deadLetterCount,
-          succeededCount,
-          succeededDeliveries: succeededCount,
-          failedCount,
-          queueBacklog,
-          activeQueueLoad: queueBacklog + inFlightCount,
-          queueProcessingRate: 1.5,
-          averageWaitingTimeMs: 45,
-          oldestPendingAgeSeconds: pendingCount > 0 ? 10 : 0,
-          workerActivity: {
-            status: 'healthy',
+      createEndpoint: async (data: endpointsApi.CreateEndpointInput): Promise<Endpoint> => {
+        if (mode === 'demo') {
+          return mockStore.createEndpoint(data)
+        }
+        return endpointsApi.createEndpoint(data)
+      },
+
+      updateEndpoint: async (id: string, data: endpointsApi.UpdateEndpointInput): Promise<Endpoint> => {
+        if (mode === 'demo') {
+          const updated = mockStore.updateEndpoint(id, data)
+          if (!updated) throw new Error('Endpoint not found in mock store')
+          return updated
+        }
+        return endpointsApi.updateEndpoint(id, data)
+      },
+
+      toggleEndpoint: async (id: string, active: boolean): Promise<Endpoint> => {
+        if (mode === 'demo') {
+          const toggled = mockStore.toggleEndpoint(id)
+          if (!toggled) throw new Error('Endpoint not found')
+          return toggled
+        }
+        return endpointsApi.toggleEndpointActive(id, active)
+      },
+
+      deleteEndpoint: async (id: string): Promise<{ success: boolean }> => {
+        if (mode === 'demo') {
+          const deleted = mockStore.deleteEndpoint(id)
+          if (!deleted) throw new Error('Endpoint not found in mock store')
+          return { success: true }
+        }
+        return endpointsApi.deleteEndpoint(id)
+      },
+
+      testEndpoint: async (input: endpointsApi.EndpointTestInput): Promise<EndpointTestResult> => {
+        if (mode === 'demo') {
+          return mockStore.testEndpoint(input)
+        }
+        return endpointsApi.testEndpoint(input)
+      },
+
+      getEvents: async (filter?: eventsApi.EventQueryParams): Promise<deliveriesApi.PaginatedList<WebhookEvent>> => {
+        if (mode === 'demo') {
+          return mockStore.getEvents(filter)
+        }
+        return eventsApi.fetchEvents(filter)
+      },
+
+      getEventById: async (id: string): Promise<WebhookEvent | undefined> => {
+        if (mode === 'demo') {
+          return mockStore.getEvent(id)
+        }
+        return eventsApi.fetchEventById(id)
+      },
+
+      ingestEvent: async (data: eventsApi.IngestEventInput) => {
+        if (mode === 'demo') {
+          return mockStore.ingestEvent(data)
+        }
+        return eventsApi.ingestEvent(data)
+      },
+
+      getDeliveries: async (filter?: deliveriesApi.DeliveryQueryParams & { search?: string }): Promise<deliveriesApi.PaginatedList<Delivery>> => {
+        if (mode === 'demo') {
+          return mockStore.getDeliveries(filter)
+        }
+        return deliveriesApi.fetchDeliveries(filter)
+      },
+
+      getDeliveryById: async (id: string): Promise<Delivery | undefined> => {
+        if (mode === 'demo') {
+          return mockStore.getDelivery(id)
+        }
+        return deliveriesApi.fetchDeliveryById(id)
+      },
+
+      getDeliveryAttempts: async (id: string): Promise<DeliveryAttemptsResponse> => {
+        if (mode === 'demo') {
+          return mockStore.getDeliveryAttempts(id)
+        }
+        return deliveriesApi.fetchDeliveryAttempts(id)
+      },
+
+      getDeliveryLogs: async (id: string): Promise<DeliveryLogsResponse> => {
+        if (mode === 'demo') {
+          return mockStore.getDeliveryLogs(id)
+        }
+        return deliveriesApi.fetchDeliveryLogs(id)
+      },
+
+      getDeadLetters: async (filter?: deliveriesApi.DeadLetterFetchOptions): Promise<deliveriesApi.PaginatedList<Delivery>> => {
+        if (mode === 'demo') {
+          return mockStore.getDeadLetters(filter)
+        }
+        return deliveriesApi.fetchDeadLetterDeliveries(filter)
+      },
+
+      replayDelivery: async (id: string) => {
+        if (mode === 'demo') {
+          return mockStore.replayDelivery(id)
+        }
+        return deliveriesApi.replayDelivery(id)
+      },
+
+      resendDelivery: async (id: string, options?: ResendDeliveryOptions): Promise<ResendDeliveryResult> => {
+        if (mode === 'demo') {
+          return mockStore.resendDelivery(id, options)
+        }
+        return deliveriesApi.resendDelivery(id, options)
+      },
+
+      scheduleDelivery: async (data: ScheduleDeliveryInput): Promise<Delivery> => {
+        if (mode === 'demo') {
+          return mockStore.scheduleDelivery(data)
+        }
+        return deliveriesApi.scheduleDelivery(data)
+      },
+
+      getScheduledDeliveries: async (filter?: deliveriesApi.DeliveryQueryParams): Promise<deliveriesApi.PaginatedList<Delivery>> => {
+        if (mode === 'demo') {
+          return mockStore.getScheduledDeliveries(filter)
+        }
+        return deliveriesApi.fetchScheduledDeliveries(filter)
+      },
+
+      getScheduledDeliveryById: async (id: string): Promise<Delivery | undefined> => {
+        if (mode === 'demo') {
+          return mockStore.getDelivery(id)
+        }
+        return deliveriesApi.fetchScheduledDeliveryById(id)
+      },
+
+      cancelScheduledDelivery: async (id: string) => {
+        if (mode === 'demo') {
+          return mockStore.cancelScheduledDelivery(id)
+        }
+        return deliveriesApi.cancelScheduledDelivery(id)
+      },
+
+      bulkReplayDeliveries: async (deliveryIds: string[]) => {
+        if (mode === 'demo') {
+          return mockStore.bulkReplayDeliveries(deliveryIds)
+        }
+        return deliveriesApi.bulkReplayDeliveries(deliveryIds)
+      },
+
+      getOverviewMetrics: async (filter?: metricsApi.MetricsQueryParams | string): Promise<OverviewMetrics> => {
+        const normalized = typeof filter === 'string' ? { range: filter } : filter
+        if (mode === 'demo') {
+          return mockStore.getOverviewMetrics(normalized)
+        }
+        return metricsApi.fetchOverviewMetrics(normalized)
+      },
+
+      getTimeSeriesMetrics: async (filter?: metricsApi.MetricsQueryParams | string): Promise<TimeSeriesDataPoint[]> => {
+        const normalized = typeof filter === 'string' ? { range: filter } : filter
+        if (mode === 'demo') {
+          return mockStore.getTimeSeriesMetrics(normalized)
+        }
+        return metricsApi.fetchTimeSeriesMetrics(normalized)
+      },
+
+      getStatusDistribution: async (filter?: metricsApi.MetricsQueryParams | string): Promise<StatusDistribution[]> => {
+        const normalized = typeof filter === 'string' ? { range: filter } : filter
+        if (mode === 'demo') {
+          return mockStore.getStatusDistribution(normalized)
+        }
+        return metricsApi.fetchStatusDistribution(normalized)
+      },
+
+      getTemplates: async (filter?: templatesApi.TemplateQueryParams): Promise<WebhookTemplate[]> => {
+        if (mode === 'demo') {
+          return mockStore.getTemplates(filter)
+        }
+        return templatesApi.fetchTemplates(filter)
+      },
+
+      getTemplateById: async (id: string): Promise<WebhookTemplate | undefined> => {
+        if (mode === 'demo') {
+          return mockStore.getTemplate(id)
+        }
+        return templatesApi.fetchTemplateById(id)
+      },
+
+      createTemplate: async (data: CreateTemplateInput): Promise<WebhookTemplate> => {
+        if (mode === 'demo') {
+          return mockStore.createTemplate(data)
+        }
+        return templatesApi.createTemplate(data)
+      },
+
+      updateTemplate: async (id: string, data: UpdateTemplateInput): Promise<WebhookTemplate> => {
+        if (mode === 'demo') {
+          const updated = mockStore.updateTemplate(id, data)
+          if (!updated) throw new Error('Template not found')
+          return updated
+        }
+        return templatesApi.updateTemplate(id, data)
+      },
+
+      deleteTemplate: async (id: string): Promise<{ success: boolean; id: string; message: string }> => {
+        if (mode === 'demo') {
+          const res = mockStore.deleteTemplate(id)
+          if (!res) throw new Error('Template not found')
+          return res
+        }
+        return templatesApi.deleteTemplate(id)
+      },
+
+      applyTemplate: async (id: string, overrides?: Record<string, unknown>): Promise<TemplateApplyResult> => {
+        if (mode === 'demo') {
+          return mockStore.applyTemplate(id, overrides)
+        }
+        return templatesApi.applyTemplate(id, overrides)
+      },
+
+      createEndpointFromTemplate: async (id: string, overrides?: Record<string, unknown>): Promise<Endpoint> => {
+        if (mode === 'demo') {
+          return mockStore.createEndpointFromTemplate(id, overrides)
+        }
+        return templatesApi.createEndpointFromTemplate(id, overrides)
+      },
+      getRedisMonitoring: async (): Promise<RedisMonitoringOverview> => {
+        if (mode === 'demo') {
+          return mockStore.getRedisMonitoring()
+        }
+        return monitoringApi.getRedisMonitoring()
+      },
+      getWorkerHealth: async (): Promise<WorkerHealth> => {
+        if (mode === 'demo') {
+          return {
+            status: 'up',
+            isRunning: true,
             activeWorkers: 50,
-            currentlyProcessing,
-            availableSlots: Math.max(0, 50 - currentlyProcessing),
+            currentlyProcessing: 0,
             lastHeartbeat: new Date().toISOString(),
-            concurrencyLimit: 50,
             uptimeSeconds: 3600,
-          },
-          timestamp: new Date().toISOString(),
+            successfulJobs: 100,
+            failedJobs: 0,
+          }
         }
-      }
-      return metricsApi.fetchQueueMetrics()
-    },
-  }), [mode])
+        return metricsApi.fetchWorkerHealth()
+      },
+      getQueueMetrics: async (): Promise<QueueMetrics> => {
+        if (mode === 'demo') {
+          const m = mockStore.getOverviewMetrics()
+          const pendingCount = m.pendingCount ?? m.pendingDeliveries ?? 0
+          const inFlightCount = m.inFlightCount ?? m.currentlyProcessing ?? 0
+          const retryingCount = m.retryingCount ?? 0
+          const deadLetterCount = m.deadLetterCount ?? m.failedDeliveries ?? 0
+          const succeededCount = m.succeededDeliveries ?? 0
+          const failedCount = m.failedDeliveries ?? 0
+          const queueBacklog = m.queueBacklog ?? (pendingCount + retryingCount)
+          const currentlyProcessing = m.currentlyProcessing ?? inFlightCount
+          const totalDeliveries = m.totalDeliveries ?? 0
+
+          return {
+            totalQueued: totalDeliveries,
+            totalDeliveries,
+            pendingCount,
+            pendingDeliveries: pendingCount,
+            inFlightCount,
+            currentlyProcessing,
+            scheduledCount: 0,
+            scheduledDeliveries: 0,
+            retryingCount,
+            deadLetterCount,
+            failedDeliveries: deadLetterCount,
+            succeededCount,
+            succeededDeliveries: succeededCount,
+            failedCount,
+            queueBacklog,
+            activeQueueLoad: queueBacklog + inFlightCount,
+            queueProcessingRate: 1.5,
+            averageWaitingTimeMs: 45,
+            oldestPendingAgeSeconds: pendingCount > 0 ? 10 : 0,
+            workerActivity: {
+              status: 'healthy',
+              activeWorkers: 50,
+              currentlyProcessing,
+              availableSlots: Math.max(0, 50 - currentlyProcessing),
+              lastHeartbeat: new Date().toISOString(),
+              concurrencyLimit: 50,
+              uptimeSeconds: 3600,
+            },
+            timestamp: new Date().toISOString(),
+          }
+        }
+        return metricsApi.fetchQueueMetrics()
+      },
+    }), [mode])
 
   return (
     <AppContext.Provider

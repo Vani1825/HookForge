@@ -15,13 +15,24 @@ const __dirname = path.dirname(__filename);
 
 const { Pool } = pg;
 
-const pool = new Pool(buildPoolConfig(config.database));
-
-async function runMigrations() {
+/**
+ * Run pending SQL migrations against the configured PostgreSQL database.
+ * @param {Object} [options]
+ * @param {Object} [options.dbConfig=config.database] - Database connection config
+ * @param {boolean} [options.quiet=false] - Suppress progress logs when invoked from test setup
+ * @param {boolean} [options.throwOnError=false] - Rethrow errors instead of setting process.exitCode
+ */
+export async function runMigrations({
+  dbConfig = config.database,
+  quiet = false,
+  throwOnError = false,
+} = {}) {
+  const pool = new Pool(buildPoolConfig(dbConfig));
+  const log = quiet ? () => {} : console.log;
   let client = null;
   try {
     client = await pool.connect();
-    console.log('Running database migrations...');
+    log('Running database migrations...');
 
     // Ensure migration tracking table exists
     await client.query(`
@@ -47,7 +58,7 @@ async function runMigrations() {
 
     for (const file of files) {
       if (appliedSet.has(file)) {
-        console.log(`Migration ${file} already applied, skipping.`);
+        log(`Migration ${file} already applied, skipping.`);
         continue;
       }
 
@@ -57,7 +68,7 @@ async function runMigrations() {
           "SELECT to_regclass('public.tenants') as exists"
         );
         if (checkTable.rows[0].exists) {
-          console.log(
+          log(
             `Tables already initialized; recording ${file} as applied.`
           );
           await client.query(
@@ -68,7 +79,7 @@ async function runMigrations() {
         }
       }
 
-      console.log(`Applying migration ${file}...`);
+      log(`Applying migration ${file}...`);
       const filePath = path.join(migrationsDir, file);
       const sql = fs.readFileSync(filePath, 'utf8');
 
@@ -80,15 +91,18 @@ async function runMigrations() {
           [file]
         );
         await client.query('COMMIT');
-        console.log(`Migration ${file} applied successfully.`);
+        log(`Migration ${file} applied successfully.`);
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;
       }
     }
 
-    console.log('All migrations completed successfully');
+    log('All migrations completed successfully');
   } catch (error) {
+    if (throwOnError) {
+      throw error;
+    }
     console.error(
       'Migration failed:',
       sanitizeErrorMessage(error?.message) || 'Unknown migration error'
@@ -102,4 +116,6 @@ async function runMigrations() {
   }
 }
 
-runMigrations();
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  runMigrations();
+}

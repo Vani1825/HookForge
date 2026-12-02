@@ -163,7 +163,7 @@ class MockStore {
     return this.endpoints.find((e) => e.id === id)
   }
 
-  createEndpoint(data: CreateEndpointInput): Endpoint {
+  createEndpoint(data: CreateEndpointInput & { description?: string }): Endpoint {
     const randomHex = Array.from({ length: 32 }, () =>
       Math.floor(Math.random() * 16).toString(16)
     ).join('')
@@ -976,8 +976,8 @@ class MockStore {
     }
   }
 
-  getDeadLetters(): Delivery[] {
-    return this.getDeliveries({ state: 'DEAD' })
+  getDeadLetters(filter?: { page?: number; pageSize?: number; q?: string; search?: string; endpoint_id?: string; endpointId?: string }): PaginatedList<Delivery> {
+    return this.getDeliveries({ ...filter, state: 'DEAD' })
   }
 
   replayDelivery(id: string): { success: boolean; message: string; delivery?: Delivery } {

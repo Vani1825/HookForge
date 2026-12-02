@@ -90,6 +90,8 @@ export function toResponseDTO(endpoint) {
   const retryMaxDelayMs = endpoint.retryMaxDelayMs !== undefined ? endpoint.retryMaxDelayMs : 3600000;
   const retryBackoffMultiplier =
     endpoint.retryBackoffMultiplier !== undefined ? endpoint.retryBackoffMultiplier : 2.0;
+  const consecutiveFailures = endpoint.consecutiveFailures ?? 0;
+  const nextSeq = endpoint.nextSeq ?? 1;
 
   return {
     id: endpoint.id,
@@ -99,10 +101,10 @@ export function toResponseDTO(endpoint) {
     rate_limit_rps: endpoint.rateLimitRps,
     circuitState: circuit,
     circuit_state: circuit,
-    consecutiveFailures: endpoint.consecutiveFailures,
-    consecutive_failures: endpoint.consecutiveFailures,
-    nextSeq: endpoint.nextSeq,
-    next_seq: endpoint.nextSeq,
+    consecutiveFailures,
+    consecutive_failures: consecutiveFailures,
+    nextSeq,
+    next_seq: nextSeq,
     retryStrategy,
     retry_strategy: retryStrategy,
     retryMaxAttempts,

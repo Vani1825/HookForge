@@ -13,7 +13,7 @@ import config from '../config/index.js';
 
 export const ALLOWED_METHODS = 'GET, POST, PATCH, PUT, DELETE, OPTIONS';
 export const ALLOWED_HEADERS =
-  'Content-Type, Authorization, Idempotency-Key, X-Api-Key, X-Session-Token, X-Tenant-Id, Accept';
+  'Content-Type, Authorization, Idempotency-Key, X-Api-Key, X-Session-Token, X-Tenant-Id, X-Requested-With, Accept';
 export const MAX_AGE_SECONDS = '86400';
 
 /**

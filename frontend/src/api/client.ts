@@ -158,6 +158,7 @@ class ApiClient {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
       ...((customHeaders as Record<string, string>) || {}),
     }
 
@@ -209,7 +210,21 @@ class ApiClient {
         let errorMessage: string
 
         if (response.status >= 500) {
-          errorMessage = 'Server error occurred while processing your request. Please try again.'
+          if (response.status === 503 && typeof data === 'object' && data !== null) {
+            const obj = data as Record<string, unknown>
+            const structuredMsg =
+              typeof obj.message === 'string' && obj.message.trim()
+                ? obj.message.trim()
+                : typeof obj.error === 'string' && obj.error.trim()
+                ? obj.error.trim()
+                : ''
+            errorMessage =
+              structuredMsg && !/<[a-z][\s\S]*>/i.test(structuredMsg)
+                ? structuredMsg
+                : 'Service temporarily unavailable. Please try again.'
+          } else {
+            errorMessage = 'Server error occurred while processing your request. Please try again.'
+          }
         } else if (typeof data === 'object' && data !== null) {
           const obj = data as Record<string, unknown>
           if (typeof obj.error === 'string' && obj.error.trim()) {
@@ -228,6 +243,19 @@ class ApiClient {
             }
           } else if (typeof obj.message === 'string' && obj.message.trim()) {
             errorMessage = obj.message
+          } else if (Array.isArray(obj.errors) && obj.errors.length > 0) {
+            const msgs = obj.errors
+              .map((item) => {
+                if (typeof item === 'string') return item
+                if (item && typeof item === 'object') {
+                  const rec = item as Record<string, unknown>
+                  return (rec.msg || rec.message) as string | undefined
+                }
+                return undefined
+              })
+              .filter((m): m is string => Boolean(m && m.trim()))
+            errorMessage =
+              msgs.length > 0 ? msgs.join(', ') : `Validation failed (${response.status})`
           } else {
             errorMessage = `Request failed with status ${response.status}`
           }
@@ -249,9 +277,10 @@ class ApiClient {
           errorMessage = `${errorMessage} (Resource path not found on backend.)`
         } else if (response.status === 429) {
           const retryAfter = response.headers.get('retry-after')
+          const base429 = errorMessage || 'Rate limit exceeded.'
           errorMessage = retryAfter
-            ? `Rate limit exceeded. Retry after ${retryAfter}s.`
-            : 'Rate limit exceeded. Please wait before retrying.'
+            ? `${base429} (Retry after ${retryAfter}s.)`
+            : `${base429} (Please wait before retrying.)`
         }
 
         throw new ApiError(errorMessage, response.status, data)

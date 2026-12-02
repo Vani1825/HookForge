@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import crypto from 'crypto';
 import { query } from '../../../src/config/database.js';
+import { assertIsolatedTestDatabase } from '../../setup/testDbEnv.js';
 import endpointRepository, {
   claimCircuitProbe,
   releaseCircuitProbe,
@@ -32,6 +33,7 @@ describe('Circuit Breaker PostgreSQL Atomic Integration Tests', { timeout: 30000
   const createdEndpointIds = [];
 
   beforeAll(async () => {
+    await assertIsolatedTestDatabase(query);
     const uniqueKeyHash = crypto
       .createHash('sha256')
       .update(`cb-int-key-${Date.now()}-${Math.random()}`)

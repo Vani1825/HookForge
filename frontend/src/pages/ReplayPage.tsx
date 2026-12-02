@@ -9,6 +9,7 @@ import { Button } from '../components/ui/Button'
 import { PageHeader } from '../components/ui/PageHeader'
 import { TableSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { Pagination } from '../components/ui/Pagination'
 import { ReplayModal } from '../components/ReplayModal'
 import { BulkReplayConfirmModal } from '../components/BulkReplayConfirmModal'
 import { BulkReplayResultModal } from '../components/BulkReplayResultModal'
@@ -16,7 +17,7 @@ import { DeliveryDetailDrawer } from '../components/DeliveryDetailDrawer'
 import { useApp } from '../context/AppContext'
 import { formatErrorMessage } from '../api/client'
 import { truncateId } from '../utils/formatters'
-import type { Delivery, BulkReplayResult } from '../types'
+import type { Delivery, BulkReplayResult, PaginationMeta } from '../types'
 
 export const ReplayPage: React.FC = () => {
   const { service, mode } = useApp()
@@ -24,6 +25,17 @@ export const ReplayPage: React.FC = () => {
   const [replayableDeliveries, setReplayableDeliveries] = useState<Delivery[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    pageSize: 20,
+    totalRecords: 0,
+    totalPages: 0,
+    hasNext: false,
+    hasPrev: false,
+  })
 
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -37,31 +49,61 @@ export const ReplayPage: React.FC = () => {
   const [bulkReplayResultOpen, setBulkReplayResultOpen] = useState(false)
   const [bulkReplayResult, setBulkReplayResult] = useState<BulkReplayResult | null>(null)
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      const data = await service.getDeadLetters()
-      setReplayableDeliveries(data)
-    } catch (err: unknown) {
-      const msg = formatErrorMessage(err)
-      setError(msg)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [service])
+  const loadData = useCallback(
+    async (targetPage = page, targetPageSize = pageSize) => {
+      setIsLoading(true)
+      setError(null)
+      try {
+        const res = await service.getDeadLetters({
+          page: targetPage,
+          pageSize: targetPageSize,
+        })
+        const items = Array.isArray(res) ? res : (res as { data?: Delivery[] })?.data || []
+        setReplayableDeliveries(items)
+        if (res && typeof res === 'object' && 'pagination' in res && res.pagination) {
+          setPagination(res.pagination)
+        } else {
+          setPagination({
+            page: targetPage,
+            pageSize: targetPageSize,
+            totalRecords: items.length,
+            totalPages: items.length > 0 ? Math.ceil(items.length / targetPageSize) : 0,
+            hasNext: false,
+            hasPrev: targetPage > 1,
+          })
+        }
+      } catch (err: unknown) {
+        const msg = formatErrorMessage(err)
+        setError(msg)
+      } finally {
+        setIsLoading(false)
+      }
+    },
+    [service, page, pageSize]
+  )
 
   useEffect(() => {
     let isMounted = true
     const run = async () => {
       await Promise.resolve()
-      if (isMounted) await loadData()
+      if (isMounted) await loadData(page, pageSize)
     }
     void run()
     return () => {
       isMounted = false
     }
-  }, [loadData, mode])
+  }, [loadData, mode, page, pageSize])
+
+  const handlePageChange = (newPage: number) => {
+    setPage(newPage)
+    setSelectedIds([])
+  }
+
+  const handlePageSizeChange = (newPageSize: number) => {
+    setPageSize(newPageSize)
+    setPage(1)
+    setSelectedIds([])
+  }
 
   const handleInspect = async (del: Delivery) => {
     try {
@@ -109,7 +151,7 @@ export const ReplayPage: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={loadData}
+              onClick={() => loadData(page, pageSize)}
               isLoading={isLoading}
               leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
             >
@@ -174,7 +216,9 @@ export const ReplayPage: React.FC = () => {
       {/* Replayable Deliveries Table */}
       <Card className="overflow-hidden min-w-0">
         <CardHeader className="bg-[#F7F6F2] border-b border-[#E7E8EC] py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-          <CardTitle>Replayable Deliveries ({replayableDeliveries.length})</CardTitle>
+          <CardTitle>
+            Replayable Deliveries ({pagination.totalRecords || replayableDeliveries.length})
+          </CardTitle>
           <span className="text-2xs text-[#64748B]">Terminal DEAD deliveries eligible for replay</span>
         </CardHeader>
 
@@ -317,6 +361,16 @@ export const ReplayPage: React.FC = () => {
               </table>
             </div>
           </div>
+        )}
+
+        {!isLoading && !error && (
+          <Pagination
+            pagination={pagination}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+            itemName="dead letters"
+            isLoading={isLoading}
+          />
         )}
       </Card>
 

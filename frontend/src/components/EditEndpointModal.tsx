@@ -30,7 +30,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
 
   const [url, setUrl] = useState('')
   const [rateLimitRps, setRateLimitRps] = useState('10')
-  const [description, setDescription] = useState('')
   const [retryData, setRetryData] = useState<RetryPolicyFormData>(DEFAULT_RETRY_FORM_DATA)
   const [retryErrors, setRetryErrors] = useState<RetryPolicyFormErrors>({})
   const [urlError, setUrlError] = useState<string | null>(null)
@@ -47,7 +46,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
     setPrevSync({ isOpen, endpoint })
     setUrl(endpoint.url || '')
     setRateLimitRps(String(endpoint.rate_limit_rps || 10))
-    setDescription(endpoint.description || '')
 
     const strategy = (endpoint.retryStrategy ||
       endpoint.retry_strategy ||
@@ -153,7 +151,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
       const updated = await service.updateEndpoint(endpoint.id, {
         url: url.trim(),
         rate_limit_rps: parseInt(rateLimitRps, 10),
-        description: description.trim() || undefined,
         retryStrategy: cleanValues.retryStrategy,
         retryMaxAttempts: cleanValues.retryMaxAttempts,
         retryBaseDelayMs: cleanValues.retryBaseDelayMs,
@@ -234,15 +231,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
           onChange={(e) => setRateLimitRps(e.target.value)}
           error={rateLimitError || undefined}
           helperText="Token bucket capacity allocated to this destination (1–500 RPS)."
-          disabled={isLoading}
-        />
-
-        <Input
-          label="Description / Purpose (Optional)"
-          placeholder="e.g. Production Billing Notification Receiver"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          helperText="Internal note or identifier."
           disabled={isLoading}
         />
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Server,
   Key,
@@ -65,15 +65,15 @@ export const SettingsPage: React.FC = () => {
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>(() =>
     mode === 'demo'
       ? [
-          {
-            id: 'demo-key-1',
-            name: 'Default Demo Key',
-            keyPrefix: 'whkey_demo1234',
-            createdAt: new Date(Date.now() - 86400000).toISOString(),
-            lastUsedAt: new Date().toISOString(),
-            revokedAt: null,
-          },
-        ]
+        {
+          id: 'demo-key-1',
+          name: 'Default Demo Key',
+          keyPrefix: 'whkey_demo1234',
+          createdAt: new Date(Date.now() - 86400000).toISOString(),
+          lastUsedAt: new Date().toISOString(),
+          revokedAt: null,
+        },
+      ]
       : []
   )
   const [isLoadingKeys, setIsLoadingKeys] = useState(false)
@@ -249,6 +249,18 @@ export const SettingsPage: React.FC = () => {
     }
   }, [loadSecurityAlerts])
 
+  const prevWorkspaceIdRef = useRef<string | undefined>(currentWorkspace?.id)
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current !== currentWorkspace?.id) {
+      prevWorkspaceIdRef.current = currentWorkspace?.id
+      setKeyToRevoke(null)
+      setKeyToRotate(null)
+      setMemberToRemove(null)
+      setExpandedAuditId(null)
+      void Promise.all([loadApiKeys(), loadMembers(), loadAuditLogs(), loadSecurityAlerts()])
+    }
+  }, [currentWorkspace?.id, loadApiKeys, loadMembers, loadAuditLogs, loadSecurityAlerts])
+
   const handleResetSettings = () => {
     const defaultUrl =
       import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:8081')
@@ -386,12 +398,12 @@ export const SettingsPage: React.FC = () => {
           prev.map((k) =>
             k.id === keyToRotate.id
               ? {
-                  ...k,
-                  keyPrefix: fakeKey.substring(0, 12),
-                  createdAt: new Date().toISOString(),
-                  lastUsedAt: null,
-                  revokedAt: null,
-                }
+                ...k,
+                keyPrefix: fakeKey.substring(0, 12),
+                createdAt: new Date().toISOString(),
+                lastUsedAt: null,
+                revokedAt: null,
+              }
               : k
           )
         )
@@ -570,11 +582,10 @@ export const SettingsPage: React.FC = () => {
             {demoModeAllowed ? (
               <div
                 onClick={() => setMode('demo')}
-                className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${
-                  mode === 'demo'
-                    ? 'border-[#5277D9] bg-[#EAF0FF]/50'
-                    : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
-                }`}
+                className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${mode === 'demo'
+                  ? 'border-[#5277D9] bg-[#EAF0FF]/50'
+                  : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
+                  }`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2 font-semibold text-[#202938] text-sm">
@@ -614,11 +625,10 @@ export const SettingsPage: React.FC = () => {
 
             <div
               onClick={() => setMode('live')}
-              className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${
-                mode === 'live' || !demoModeAllowed
-                  ? 'border-[#159B78] bg-[#159B78]/10'
-                  : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
-              }`}
+              className={`p-4 rounded-xl border-2 transition-all cursor-pointer ${mode === 'live' || !demoModeAllowed
+                ? 'border-[#159B78] bg-[#159B78]/10'
+                : 'border-[#E7E8EC] hover:border-[#D1D5DB] bg-white'
+                }`}
             >
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2 font-semibold text-[#202938] text-sm">
@@ -694,11 +704,10 @@ export const SettingsPage: React.FC = () => {
                     key={ws.id}
                     type="button"
                     onClick={() => switchWorkspace(ws.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                      ws.id === currentWorkspace?.id
-                        ? 'bg-[#5277D9] text-white border-[#5277D9]'
-                        : 'bg-white text-[#64748B] border-[#E7E8EC] hover:bg-[#F7F6F2]'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${ws.id === currentWorkspace?.id
+                      ? 'bg-[#5277D9] text-white border-[#5277D9]'
+                      : 'bg-white text-[#64748B] border-[#E7E8EC] hover:bg-[#F7F6F2]'
+                      }`}
                   >
                     {ws.name} ({ws.role})
                   </button>
@@ -766,11 +775,10 @@ export const SettingsPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-3">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${
-                              isRevoked
-                                ? 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20'
-                                : 'bg-[#E8F8F3] text-[#159B78] border border-[#159B78]/20'
-                            }`}
+                            className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${isRevoked
+                              ? 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20'
+                              : 'bg-[#E8F8F3] text-[#159B78] border border-[#159B78]/20'
+                              }`}
                           >
                             {isRevoked ? 'Revoked' : 'Active'}
                           </span>
@@ -957,30 +965,28 @@ export const SettingsPage: React.FC = () => {
                 return (
                   <div
                     key={alert.id}
-                    className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      isResolved
-                        ? 'bg-[#F7F6F2] border-[#E7E8EC] opacity-75'
-                        : isCritical
+                    className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isResolved
+                      ? 'bg-[#F7F6F2] border-[#E7E8EC] opacity-75'
+                      : isCritical
                         ? 'bg-[#FDF1F0] border-[#E76B64]/30'
                         : isHigh
-                        ? 'bg-[#FFF8E6] border-[#D97706]/30'
-                        : isMedium
-                        ? 'bg-[#FEFCE8] border-[#CA8A04]/30'
-                        : 'bg-white border-[#E7E8EC]'
-                    }`}
+                          ? 'bg-[#FFF8E6] border-[#D97706]/30'
+                          : isMedium
+                            ? 'bg-[#FEFCE8] border-[#CA8A04]/30'
+                            : 'bg-white border-[#E7E8EC]'
+                      }`}
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-3xs font-bold ${
-                            isCritical
-                              ? 'bg-[#E76B64] text-white'
-                              : isHigh
+                          className={`px-2 py-0.5 rounded-full text-3xs font-bold ${isCritical
+                            ? 'bg-[#E76B64] text-white'
+                            : isHigh
                               ? 'bg-[#D97706] text-white'
                               : isMedium
-                              ? 'bg-[#CA8A04] text-white'
-                              : 'bg-[#5277D9] text-white'
-                          }`}
+                                ? 'bg-[#CA8A04] text-white'
+                                : 'bg-[#5277D9] text-white'
+                            }`}
                         >
                           {alert.severity}
                         </span>
@@ -991,13 +997,12 @@ export const SettingsPage: React.FC = () => {
                           </span>
                         )}
                         <span
-                          className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${
-                            alert.status === 'ACTIVE'
-                              ? 'bg-[#FDF1F0] text-[#E76B64]'
-                              : alert.status === 'ACKNOWLEDGED'
+                          className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${alert.status === 'ACTIVE'
+                            ? 'bg-[#FDF1F0] text-[#E76B64]'
+                            : alert.status === 'ACKNOWLEDGED'
                               ? 'bg-[#FFF8E6] text-[#D97706]'
                               : 'bg-[#E8F8F3] text-[#159B78]'
-                          }`}
+                            }`}
                         >
                           {alert.status}
                         </span>
@@ -1124,11 +1129,10 @@ export const SettingsPage: React.FC = () => {
                           </td>
                           <td className="py-2.5 px-3">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${
-                                isSuccess
-                                  ? 'bg-[#E8F8F3] text-[#159B78] border border-[#159B78]/20'
-                                  : 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20'
-                              }`}
+                              className={`px-2 py-0.5 rounded-full text-3xs font-semibold ${isSuccess
+                                ? 'bg-[#E8F8F3] text-[#159B78] border border-[#159B78]/20'
+                                : 'bg-[#FDF1F0] text-[#E76B64] border border-[#E76B64]/20'
+                                }`}
                             >
                               {log.status}
                             </span>
@@ -1194,13 +1198,12 @@ export const SettingsPage: React.FC = () => {
 
             {/* Health status banner */}
             <div
-              className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                backendHealth.status === 'up'
-                  ? 'bg-[#159B78]/10 border-[#159B78]/30 text-[#159B78]'
-                  : backendHealth.status === 'down'
+              className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${backendHealth.status === 'up'
+                ? 'bg-[#159B78]/10 border-[#159B78]/30 text-[#159B78]'
+                : backendHealth.status === 'down'
                   ? 'bg-[#E76B64]/10 border-[#E76B64]/30 text-[#E76B64]'
                   : 'bg-[#F7F6F2] border-[#E7E8EC] text-[#64748B]'
-              }`}
+                }`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 {backendHealth.status === 'up' ? (
@@ -1213,10 +1216,10 @@ export const SettingsPage: React.FC = () => {
                   {backendHealth.status === 'up'
                     ? 'Connected (GET /health responded 200 OK)'
                     : backendHealth.status === 'checking'
-                    ? 'Checking backend /health...'
-                    : backendHealth.status === 'degraded'
-                    ? `Degraded (${backendHealth.error || 'Dependency degraded'})`
-                    : `Offline (${backendHealth.error || 'Server not reachable'})`}
+                      ? 'Checking backend /health...'
+                      : backendHealth.status === 'degraded'
+                        ? `Degraded (${backendHealth.error || 'Dependency degraded'})`
+                        : `Offline (${backendHealth.error || 'Server not reachable'})`}
                 </span>
               </div>
 

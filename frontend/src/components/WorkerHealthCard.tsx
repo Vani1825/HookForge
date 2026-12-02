@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card'
 import { formatDateTime, formatRelativeTime } from '../utils/formatters'
+import { normalizeWorkerStatus } from '../utils/healthStatus'
 import type { WorkerHealth } from '../types'
 
 interface WorkerHealthCardProps {
@@ -38,10 +39,11 @@ export const WorkerHealthCard: React.FC<WorkerHealthCardProps> = ({
   isLoading = false,
 }) => {
   const worker = health?.checks?.worker
+  const normalizedWorkerStatus = worker ? normalizeWorkerStatus(worker.status) : 'unknown'
   const isChecking = health.status === 'checking' && !health.timestamp
 
-  // Resolve overall worker status: Healthy, Unavailable, or Unknown
-  let workerStatus: 'Healthy' | 'Unavailable' | 'Unknown' = 'Unknown'
+  // Resolve overall worker status: Healthy, Degraded, Unavailable, or Unknown
+  let workerStatus: 'Healthy' | 'Degraded' | 'Unavailable' | 'Unknown' = 'Unknown'
   let statusBadgeClass = 'bg-[#64748B]/10 text-[#64748B] border-[#64748B]/25'
   let statusDescription = 'Worker status not reported by backend'
   let StatusIcon = HelpCircle
@@ -51,22 +53,22 @@ export const WorkerHealthCard: React.FC<WorkerHealthCardProps> = ({
     statusBadgeClass = 'bg-[#E76B64]/10 text-[#E76B64] border-[#E76B64]/25'
     statusDescription = health.error || 'Worker service unreachable or offline'
     StatusIcon = AlertOctagon
-  } else if (worker?.status === 'up') {
+  } else if (normalizedWorkerStatus === 'up') {
     workerStatus = 'Healthy'
     statusBadgeClass = 'bg-[#159B78]/10 text-[#159B78] border-[#159B78]/25'
     statusDescription = 'Delivery dispatcher loop is active and polling queue'
     StatusIcon = CheckCircle2
-  } else if (worker?.status === 'down' || worker?.status === 'unavailable') {
+  } else if (normalizedWorkerStatus === 'down' || normalizedWorkerStatus === 'unavailable') {
     workerStatus = 'Unavailable'
     statusBadgeClass = 'bg-[#E76B64]/10 text-[#E76B64] border-[#E76B64]/25'
     statusDescription = worker?.error || 'Dispatcher stopped or offline'
     StatusIcon = AlertOctagon
-  } else if (worker?.status === 'degraded') {
-    workerStatus = 'Unavailable'
+  } else if (normalizedWorkerStatus === 'degraded') {
+    workerStatus = 'Degraded'
     statusBadgeClass = 'bg-[#E5B34B]/15 text-[#B8871E] border-[#E5B34B]/30'
-    statusDescription = 'Dispatcher running but database lease queries degraded'
+    statusDescription = worker?.error || 'Dispatcher running with stale heartbeat or degraded lease checks'
     StatusIcon = AlertTriangle
-  } else if (health.status === 'up' && !worker) {
+  } else if ((health.status === 'up' || health.status === 'degraded') && !worker) {
     workerStatus = 'Unknown'
     statusBadgeClass = 'bg-[#64748B]/10 text-[#64748B] border-[#64748B]/25'
     statusDescription = 'Connected backend does not expose worker telemetry'
@@ -200,6 +202,19 @@ export const WorkerHealthCard: React.FC<WorkerHealthCardProps> = ({
             </p>
           </div>
         </div>
+
+        {/* Degraded Notice */}
+        {workerStatus === 'Degraded' && (
+          <div className="p-3 bg-[#E5B34B]/15 border border-[#E5B34B]/30 rounded-xl flex items-start gap-2.5 text-left text-xs">
+            <AlertTriangle className="w-4 h-4 text-[#B8871E] shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-[#B8871E]">Worker Health Degraded</p>
+              <p className="text-2xs text-[#64748B] leading-relaxed">
+                {statusDescription}. Deliveries remain safely stored in PostgreSQL while worker leases recover.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Unavailable or Error Notice */}
         {workerStatus === 'Unavailable' && (

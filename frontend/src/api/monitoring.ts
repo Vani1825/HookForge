@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type { HealthResponse, RedisMonitoringOverview } from '../types'
+import { deriveOverallHealthStatus } from '../utils/healthStatus'
 
 /**
  * Fetch Redis and system health telemetry from backend GET /health.
@@ -22,7 +23,7 @@ export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
 
   return {
     health: redisCheck,
-    systemStatus: health.status || 'up',
+    systemStatus: deriveOverallHealthStatus(health),
     timestamp: health.timestamp || new Date().toISOString(),
     isFallbackActive,
     fallbackReason,

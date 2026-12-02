@@ -12,14 +12,16 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { Input } from '../components/ui/Input'
 import { TableSkeleton } from '../components/ui/LoadingSkeleton'
 import { EmptyState } from '../components/ui/EmptyState'
+import { Pagination } from '../components/ui/Pagination'
 import { DeliveryDetailDrawer } from '../components/DeliveryDetailDrawer'
 import { ReplayModal } from '../components/ReplayModal'
 import { BulkReplayConfirmModal } from '../components/BulkReplayConfirmModal'
 import { BulkReplayResultModal } from '../components/BulkReplayResultModal'
 import { useApp } from '../context/AppContext'
+import { useDebounce } from '../hooks/useDebounce'
 import { formatErrorMessage } from '../api/client'
 import { formatRelativeTime, truncateId } from '../utils/formatters'
-import type { Delivery, BulkReplayResult } from '../types'
+import type { Delivery, BulkReplayResult, PaginationMeta } from '../types'
 
 export const DeadLettersPage: React.FC = () => {
   const { service, mode } = useApp()
@@ -28,6 +30,19 @@ export const DeadLettersPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const debouncedSearch = useDebounce(searchQuery, 300)
+
+  // Pagination state
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    pageSize: 20,
+    totalRecords: 0,
+    totalPages: 0,
+    hasNext: false,
+    hasPrev: false,
+  })
 
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -41,31 +56,67 @@ export const DeadLettersPage: React.FC = () => {
   const [bulkReplayResultOpen, setBulkReplayResultOpen] = useState(false)
   const [bulkReplayResult, setBulkReplayResult] = useState<BulkReplayResult | null>(null)
 
-  const loadDeadLetters = useCallback(async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      const data = await service.getDeadLetters()
-      setDeadLetters(data)
-    } catch (err: unknown) {
-      const msg = formatErrorMessage(err)
-      setError(msg)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [service])
+  const loadDeadLetters = useCallback(
+    async (targetPage = page, targetPageSize = pageSize, targetSearch = debouncedSearch) => {
+      setIsLoading(true)
+      setError(null)
+      try {
+        const res = await service.getDeadLetters({
+          page: targetPage,
+          pageSize: targetPageSize,
+          ...(targetSearch.trim() ? { q: targetSearch.trim() } : {}),
+        })
+        const items = Array.isArray(res) ? res : (res as { data?: Delivery[] })?.data || []
+        setDeadLetters(items)
+        if (res && typeof res === 'object' && 'pagination' in res && res.pagination) {
+          setPagination(res.pagination)
+        } else {
+          setPagination({
+            page: targetPage,
+            pageSize: targetPageSize,
+            totalRecords: items.length,
+            totalPages: items.length > 0 ? Math.ceil(items.length / targetPageSize) : 0,
+            hasNext: false,
+            hasPrev: targetPage > 1,
+          })
+        }
+      } catch (err: unknown) {
+        const msg = formatErrorMessage(err)
+        setError(msg)
+      } finally {
+        setIsLoading(false)
+      }
+    },
+    [service, page, pageSize, debouncedSearch]
+  )
 
   useEffect(() => {
     let isMounted = true
     const run = async () => {
       await Promise.resolve()
-      if (isMounted) await loadDeadLetters()
+      if (isMounted) await loadDeadLetters(page, pageSize, debouncedSearch)
     }
     void run()
     return () => {
       isMounted = false
     }
-  }, [loadDeadLetters, mode])
+  }, [loadDeadLetters, mode, page, pageSize, debouncedSearch])
+
+  const handlePageChange = (newPage: number) => {
+    setPage(newPage)
+    setSelectedIds([])
+  }
+
+  const handlePageSizeChange = (newPageSize: number) => {
+    setPageSize(newPageSize)
+    setPage(1)
+    setSelectedIds([])
+  }
+
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value)
+    setPage(1)
+  }
 
   const handleInspect = async (del: Delivery) => {
     try {
@@ -83,16 +134,7 @@ export const DeadLettersPage: React.FC = () => {
     setReplayModalOpen(true)
   }
 
-  const filtered = deadLetters.filter((del) => {
-    if (!searchQuery) return true
-    const q = searchQuery.toLowerCase()
-    return (
-      del.id.toLowerCase().includes(q) ||
-      del.event_id.toLowerCase().includes(q) ||
-      del.endpoint_url?.toLowerCase().includes(q) ||
-      (del.last_error && del.last_error.toLowerCase().includes(q))
-    )
-  })
+  const filtered = deadLetters
 
   const allSelected = filtered.length > 0 && filtered.every((d) => selectedIds.includes(d.id))
   const someSelected = filtered.some((d) => selectedIds.includes(d.id))
@@ -124,7 +166,7 @@ export const DeadLettersPage: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={loadDeadLetters}
+              onClick={() => loadDeadLetters(page, pageSize, debouncedSearch)}
               isLoading={isLoading}
               leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
             >
@@ -162,7 +204,7 @@ export const DeadLettersPage: React.FC = () => {
         <Input
           placeholder="Search dead letters by ID, URL, or error diagnostics..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => handleSearchChange(e.target.value)}
           leftIcon={<Search className="w-4 h-4 text-[#64748B]" />}
         />
       </Card>
@@ -306,6 +348,16 @@ export const DeadLettersPage: React.FC = () => {
               </table>
             </div>
           </div>
+        )}
+
+        {!isLoading && !error && (
+          <Pagination
+            pagination={pagination}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+            itemName="dead letters"
+            isLoading={isLoading}
+          />
         )}
       </Card>
 

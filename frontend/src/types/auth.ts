@@ -82,6 +82,11 @@ export interface AuthSession {
   apiKey?: string
 }
 
+export interface WorkspaceSwitchResponse {
+  currentWorkspace: Workspace
+  workspaces: Workspace[]
+}
+
 export interface RegisterInput {
   fullName: string
   email: string

@@ -31,7 +31,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
 
   const [url, setUrl] = useState('')
   const [rateLimitRps, setRateLimitRps] = useState('10')
-  const [description, setDescription] = useState('')
   const [retryData, setRetryData] = useState<RetryPolicyFormData>(DEFAULT_RETRY_FORM_DATA)
   const [retryErrors, setRetryErrors] = useState<RetryPolicyFormErrors>({})
   const [isLoading, setIsLoading] = useState(false)
@@ -53,7 +52,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
     if (initialTemplate) {
       setUrl(initialTemplate.url || '')
       setRateLimitRps(String(initialTemplate.rate_limit_rps || initialTemplate.rateLimitRps || 10))
-      setDescription(initialTemplate.description || '')
       setRetryData({
         retryStrategy: initialTemplate.retry_strategy || initialTemplate.retryStrategy || 'EXPONENTIAL',
         retryMaxAttempts: String(initialTemplate.retry_max_attempts ?? initialTemplate.retryMaxAttempts ?? 8),
@@ -64,7 +62,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
     } else {
       setUrl('')
       setRateLimitRps('10')
-      setDescription('')
       setRetryData(DEFAULT_RETRY_FORM_DATA)
     }
     setRetryErrors({})
@@ -80,7 +77,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
   const handleReset = () => {
     setUrl('')
     setRateLimitRps('10')
-    setDescription('')
     setRetryData(DEFAULT_RETRY_FORM_DATA)
     setRetryErrors({})
     setUrlError(null)
@@ -149,7 +145,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
       const endpointPayload = {
         url: url.trim(),
         rate_limit_rps: parseInt(rateLimitRps, 10),
-        description: description.trim() || undefined,
         retryStrategy: cleanValues.retryStrategy,
         retryMaxAttempts: cleanValues.retryMaxAttempts,
         retryBaseDelayMs: cleanValues.retryBaseDelayMs,
@@ -324,15 +319,6 @@ export const CreateEndpointModal: React.FC<CreateEndpointModalProps> = ({
           onChange={(e) => setRateLimitRps(e.target.value)}
           error={rateLimitError || undefined}
           helperText="Token bucket capacity allocated to this destination (default: 10 RPS)."
-          disabled={isLoading}
-        />
-
-        <Input
-          label="Description / Purpose (Optional)"
-          placeholder="e.g. Production Billing Notification Receiver"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          helperText="Internal identifier or note for your engineering team."
           disabled={isLoading}
         />
 
