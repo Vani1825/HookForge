@@ -173,12 +173,15 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
               AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
           )
         ORDER BY d.next_attempt_at ASC, d.seq ASC
+        FOR UPDATE OF d SKIP LOCKED
         LIMIT $3
       ),
       locked_deliveries AS (
         SELECT d.id
         FROM deliveries d
         JOIN due_candidates c ON d.id = c.id
+        WHERE d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
         FOR UPDATE SKIP LOCKED
       )
       UPDATE deliveries d
@@ -187,6 +190,7 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
           updated_at = now()
       FROM locked_deliveries l
       WHERE d.id = l.id
+        AND d.state IN ('PENDING', 'RETRYING')
       RETURNING d.*
     `;
     params = [endpointIds, leaseSeconds, limit];
@@ -206,12 +210,15 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
               AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
           )
         ORDER BY d.next_attempt_at ASC, d.seq ASC
+        FOR UPDATE OF d SKIP LOCKED
         LIMIT $1
       ),
       locked_deliveries AS (
         SELECT d.id
         FROM deliveries d
         JOIN due_candidates c ON d.id = c.id
+        WHERE d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
         FOR UPDATE SKIP LOCKED
       )
       UPDATE deliveries d
@@ -220,6 +227,7 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
           updated_at = now()
       FROM locked_deliveries l
       WHERE d.id = l.id
+        AND d.state IN ('PENDING', 'RETRYING')
       RETURNING d.*
     `;
     params = [limit, leaseSeconds];
@@ -275,11 +283,14 @@ export async function releaseLease(deliveryId, nextState, nextAttemptAt, lastErr
     staleCondition += ` AND attempt_count = $${params.length}`;
   }
 
+  const nextAttemptExpr =
+    stateStr === 'PENDING' ? 'LEAST($2::timestamptz, now())' : '$2';
+
   const sql = `
     UPDATE deliveries
     SET state = $1,
         lease_until = NULL,
-        next_attempt_at = $2,
+        next_attempt_at = ${nextAttemptExpr},
         last_error = $3,
         attempt_count = ${attemptExpr},
         updated_at = now()
@@ -1187,7 +1198,7 @@ export async function recoverExpiredLeasesBatch(now, batchSize = 100, maxAttempt
         lease_until = NULL,
         next_attempt_at = CASE
           WHEN d.attempt_count + 1 >= $3 THEN d.next_attempt_at
-          ELSE $1
+          ELSE LEAST($1::timestamptz, now())
         END,
         last_error = CASE
           WHEN d.attempt_count + 1 >= $3 THEN 'Lease expired - retry limit exceeded'

@@ -5,13 +5,19 @@
 
 import http from 'http';
 import crypto from 'crypto';
-import request from 'supertest';
-import app from '../src/app.js';
-import { query, closePool } from '../src/config/database.js';
-import { closeRedis } from '../src/config/redis.js';
-import { poll } from '../src/services/delivery/dispatcher.js';
-import { recoverExpiredLeases } from '../src/services/resilience/leaseReaper.js';
-import config from '../src/config/index.js';
+import { applyTestDbEnv, assertIsolatedTestDatabase } from '../test/setup/testDbEnv.js';
+
+applyTestDbEnv(process.env);
+
+const [{ default: request }, { default: app }, { query, closePool }, { closeRedis }, { poll }, { recoverExpiredLeases }, { default: config }] = await Promise.all([
+  import('supertest'),
+  import('../src/app.js'),
+  import('../src/config/database.js'),
+  import('../src/config/redis.js'),
+  import('../src/services/delivery/dispatcher.js'),
+  import('../src/services/resilience/leaseReaper.js'),
+  import('../src/config/index.js'),
+]);
 
 // Allow local mock receiver in acceptance test environment
 config.ssrf.allowLocal = true;
@@ -90,6 +96,8 @@ async function run() {
   // Start mock receiver
   await new Promise((resolve) => mockServer.listen(MOCK_RECEIVER_PORT, resolve));
   console.log(`Mock receiver running on ${MOCK_RECEIVER_URL}`);
+
+  await assertIsolatedTestDatabase(query);
 
   // Clean test tables
   await query(`DELETE FROM delivery_attempts`);

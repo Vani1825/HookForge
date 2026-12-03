@@ -12,6 +12,48 @@ import { resolveRetryPolicy } from '../resilience/retryPolicyFactory.js';
 import thresholdCircuitBreaker from '../resilience/thresholdCircuitBreaker.js';
 import clock from '../../utils/clock.js';
 import logger from '../../utils/logger.js';
+import config from '../../config/index.js';
+
+/**
+ * Parse an HTTP Retry-After header (delta-seconds or HTTP-date) into delay milliseconds.
+ * @param {Object|null|undefined} responseHeaders
+ * @param {number} nowMs
+ * @returns {number|null}
+ */
+export function parseRetryAfterMs(responseHeaders, nowMs = Date.now()) {
+  if (!responseHeaders || typeof responseHeaders !== 'object') {
+    return null;
+  }
+
+  let rawValue = null;
+  for (const [k, v] of Object.entries(responseHeaders)) {
+    if (String(k).toLowerCase() === 'retry-after') {
+      rawValue = Array.isArray(v) ? v[0] : v;
+      break;
+    }
+  }
+
+  if (rawValue === null || rawValue === undefined) {
+    return null;
+  }
+
+  const trimmed = String(rawValue).trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : null;
+  }
+
+  const parsedDateMs = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDateMs)) {
+    return Math.max(0, parsedDateMs - nowMs);
+  }
+
+  return null;
+}
 
 /**
  * Update circuit state via recordResult and saveCircuit, or release DB probe lock
@@ -149,7 +191,24 @@ export async function handleOutcome(
   }
 
   // Retryable outcomes: RETRY, RATE_LIMITED, RETRY_LIMITED
-  const delay = await policy.nextDelay(attemptCount, outcome);
+  const policyDelay = await policy.nextDelay(attemptCount, outcome);
+  let delay = policyDelay;
+
+  if (
+    delay !== null &&
+    (outcome === deliveryOutcome.RATE_LIMITED || outcomeStr === 'RATE_LIMITED')
+  ) {
+    const retryAfterMs = parseRetryAfterMs(
+      attempt?.responseHeaders ?? attempt?.response_headers,
+      now
+    );
+    if (retryAfterMs !== null) {
+      const configuredMaxDelayMs =
+        endpoint?.retryMaxDelayMs ?? config?.retry?.maxDelayMs ?? 3600000;
+      const capMs = Math.max(delay, configuredMaxDelayMs);
+      delay = Math.max(delay, Math.min(retryAfterMs, capMs));
+    }
+  }
 
   if (delay === null) {
     // No more retries - mark as DEAD with atomic attempt increment, stale worker protection, and attempt-level fencing

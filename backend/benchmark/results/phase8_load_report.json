@@ -1,0 +1,638 @@
+{
+  "generatedAt": "2026-12-03T06:37:57.634Z",
+  "environment": {
+    "nodeVersion": "v24.22.1",
+    "databasePoolMax": 20,
+    "dispatcherConcurrency": 50,
+    "dispatcherBatchSize": 50,
+    "dispatcherPollIntervalMs": 1000,
+    "rateLimitTenantPerWindow": "100/1000ms",
+    "backpressureMaxSystem": 50000,
+    "backpressureMaxTenant": 5000,
+    "redisEnabled": true,
+    "redisConnected": true,
+    "redisStatus": {
+      "status": "up",
+      "latencyMs": 3
+    }
+  },
+  "scenarios": {
+    "low_volume_normal": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 40,
+          "successfulRequests": 40,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 2346.8,
+          "throughputRps": 17.04,
+          "latencies": {
+            "minMs": 61.06,
+            "maxMs": 363.48,
+            "avgMs": 114.51,
+            "p50Ms": 84.59,
+            "p90Ms": 201.62,
+            "p95Ms": 218.14,
+            "p99Ms": 351.91
+          },
+          "statusDistribution": {
+            "202": 40
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 5,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 1,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 136.02,
+          "heapUsedMb": 50.45,
+          "heapDeltaMb": 12.19,
+          "cpuUserMs": 1453,
+          "cpuSystemMs": 312
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 2051,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 40,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 40
+        },
+        "maxActiveWorkers": 1,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 19.5
+    },
+    "moderate_concurrent": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 90,
+          "successfulRequests": 90,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 3435.34,
+          "throughputRps": 26.2,
+          "latencies": {
+            "minMs": 55.09,
+            "maxMs": 904.36,
+            "avgMs": 369.38,
+            "p50Ms": 398.86,
+            "p90Ms": 617.76,
+            "p95Ms": 696.34,
+            "p99Ms": 828.99
+          },
+          "statusDistribution": {
+            "202": 90
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 15,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 2,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 122.52,
+          "heapUsedMb": 45.8,
+          "heapDeltaMb": -13.96,
+          "cpuUserMs": 1750,
+          "cpuSystemMs": 625
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 3630,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 90,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 90
+        },
+        "maxActiveWorkers": 1,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 24.79
+    },
+    "burst_ingestion": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 200,
+          "successfulRequests": 200,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 5280.16,
+          "throughputRps": 37.88,
+          "latencies": {
+            "minMs": 148,
+            "maxMs": 1443.17,
+            "avgMs": 626.02,
+            "p50Ms": 704.06,
+            "p90Ms": 1021.14,
+            "p95Ms": 1086.77,
+            "p99Ms": 1374.88
+          },
+          "statusDistribution": {
+            "202": 200
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 21,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 2,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 117.11,
+          "heapUsedMb": 58.36,
+          "heapDeltaMb": -6.39,
+          "cpuUserMs": 2312,
+          "cpuSystemMs": 875
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 8403,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 200,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 200
+        },
+        "maxActiveWorkers": 1,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 23.8
+    },
+    "sustained_high_volume": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 320,
+          "successfulRequests": 320,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 7466.42,
+          "throughputRps": 42.86,
+          "latencies": {
+            "minMs": 148.34,
+            "maxMs": 1180.29,
+            "avgMs": 455.01,
+            "p50Ms": 434.57,
+            "p90Ms": 624.33,
+            "p95Ms": 687.66,
+            "p99Ms": 871.1
+          },
+          "statusDistribution": {
+            "202": 320
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 13,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 12,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 206.39,
+          "heapUsedMb": 84.34,
+          "heapDeltaMb": 26.71,
+          "cpuUserMs": 3672,
+          "cpuSystemMs": 1781
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 2978,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 320,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 320
+        },
+        "maxActiveWorkers": 4,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 107.45
+    },
+    "multi_tenant_concurrent": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 180,
+          "successfulRequests": 180,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 3812.89,
+          "throughputRps": 47.21,
+          "latencies": {
+            "minMs": 128.64,
+            "maxMs": 810.57,
+            "avgMs": 356.98,
+            "p50Ms": 328.56,
+            "p90Ms": 557.11,
+            "p95Ms": 630.86,
+            "p99Ms": 704.59
+          },
+          "statusDistribution": {
+            "202": 180
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 12,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 14,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 212.14,
+          "heapUsedMb": 100.57,
+          "heapDeltaMb": 16.6,
+          "cpuUserMs": 1781,
+          "cpuSystemMs": 860
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 3395,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 360,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 360
+        },
+        "maxActiveWorkers": 6,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 106.04
+    },
+    "slow_destination": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 10,
+          "successfulRequests": 10,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 289.98,
+          "throughputRps": 34.49,
+          "latencies": {
+            "minMs": 62.83,
+            "maxMs": 217.51,
+            "avgMs": 120.9,
+            "p50Ms": 110.92,
+            "p90Ms": 181.33,
+            "p95Ms": 199.42,
+            "p99Ms": 213.9
+          },
+          "statusDistribution": {
+            "202": 10
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 176.15,
+          "heapUsedMb": 104.08,
+          "heapDeltaMb": 2.74,
+          "cpuUserMs": 172,
+          "cpuSystemMs": 16
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 2427,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 100,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 100
+        },
+        "maxActiveWorkers": 10,
+        "maxPoolWaiting": 0
+      },
+      "deliveryThroughputRps": 41.2
+    },
+    "failed_destination": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 20,
+          "successfulRequests": 20,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 397.75,
+          "throughputRps": 50.28,
+          "latencies": {
+            "minMs": 45.29,
+            "maxMs": 113.81,
+            "avgMs": 90.52,
+            "p50Ms": 91.54,
+            "p90Ms": 104.84,
+            "p95Ms": 105.75,
+            "p99Ms": 112.2
+          },
+          "statusDistribution": {
+            "202": 20
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 186.59,
+          "heapUsedMb": 82.97,
+          "heapDeltaMb": 5.02,
+          "cpuUserMs": 156,
+          "cpuSystemMs": 63
+        }
+      },
+      "snapshotAfter2_5s": {
+        "counts": {
+          "PENDING": 90,
+          "IN_FLIGHT": 0,
+          "RETRYING": 5,
+          "SUCCEEDED": 0,
+          "DEAD": 5,
+          "SCHEDULED": 0,
+          "CANCELLED": 0
+        },
+        "totalAttempts": 20
+      },
+      "circuitStates": [
+        {
+          "circuit_state": "CLOSED",
+          "cnt": 5
+        }
+      ],
+      "receiverHits": 20
+    },
+    "queue_saturation": {
+      "wave1": {
+        "stats": {
+          "totalRequests": 90,
+          "successfulRequests": 90,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 3956.62,
+          "throughputRps": 22.75,
+          "latencies": {
+            "minMs": 86.34,
+            "maxMs": 2743.78,
+            "avgMs": 617.62,
+            "p50Ms": 442.51,
+            "p90Ms": 1766.37,
+            "p95Ms": 2438.98,
+            "p99Ms": 2697.42
+          },
+          "statusDistribution": {
+            "202": 90
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 5,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 188.13,
+          "heapUsedMb": 101.64,
+          "heapDeltaMb": -7.94,
+          "cpuUserMs": 797,
+          "cpuSystemMs": 312
+        }
+      },
+      "wave2": {
+        "stats": {
+          "totalRequests": 20,
+          "successfulRequests": 10,
+          "failedRequests": 10,
+          "throttledRequests": 10,
+          "successRatePct": 50,
+          "totalDurationMs": 526.94,
+          "throughputRps": 37.95,
+          "latencies": {
+            "minMs": 94.41,
+            "maxMs": 415.08,
+            "avgMs": 242.52,
+            "p50Ms": 241,
+            "p90Ms": 350.34,
+            "p95Ms": 381.87,
+            "p99Ms": 408.44
+          },
+          "statusDistribution": {
+            "202": 10,
+            "429": 10
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 191.77,
+          "heapUsedMb": 108.13,
+          "heapDeltaMb": 6.45,
+          "cpuUserMs": 172,
+          "cpuSystemMs": 63
+        }
+      },
+      "queueDepthAfterSaturation": {
+        "counts": {
+          "PENDING": 5000,
+          "IN_FLIGHT": 0,
+          "RETRYING": 0,
+          "SUCCEEDED": 0,
+          "DEAD": 0,
+          "SCHEDULED": 0,
+          "CANCELLED": 0
+        },
+        "totalAttempts": 0
+      }
+    },
+    "retry_heavy": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 10,
+          "successfulRequests": 10,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 242.59,
+          "throughputRps": 41.22,
+          "latencies": {
+            "minMs": 55.07,
+            "maxMs": 170.32,
+            "avgMs": 102.92,
+            "p50Ms": 105,
+            "p90Ms": 136.6,
+            "p95Ms": 153.46,
+            "p99Ms": 166.94
+          },
+          "statusDistribution": {
+            "202": 10
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 192.14,
+          "heapUsedMb": 113.61,
+          "heapDeltaMb": 2.55,
+          "cpuUserMs": 93,
+          "cpuSystemMs": 32
+        }
+      },
+      "drain": {
+        "drained": true,
+        "drainMs": 6095,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 50,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 150
+        },
+        "maxActiveWorkers": 5,
+        "maxPoolWaiting": 0
+      },
+      "retryRatePct": 66.67
+    },
+    "dlq_heavy": {
+      "ingest": {
+        "stats": {
+          "totalRequests": 15,
+          "successfulRequests": 15,
+          "failedRequests": 0,
+          "throttledRequests": 0,
+          "successRatePct": 100,
+          "totalDurationMs": 360.05,
+          "throughputRps": 41.66,
+          "latencies": {
+            "minMs": 61.21,
+            "maxMs": 149.88,
+            "avgMs": 107.46,
+            "p50Ms": 105.69,
+            "p90Ms": 138.87,
+            "p95Ms": 142.63,
+            "p99Ms": 148.43
+          },
+          "statusDistribution": {
+            "202": 15
+          },
+          "errorDistribution": {}
+        },
+        "resources": {
+          "maxDbPoolTotal": 20,
+          "maxDbPoolWaiting": 0,
+          "dbPoolMaxConfigured": 20,
+          "maxActiveWorkers": 0,
+          "workerConcurrencyConfigured": 50,
+          "memoryRssMb": 86.73,
+          "heapUsedMb": 34.94,
+          "heapDeltaMb": 0.56,
+          "cpuUserMs": 234,
+          "cpuSystemMs": 62
+        }
+      },
+      "deadSnapshot": {
+        "counts": {
+          "PENDING": 0,
+          "IN_FLIGHT": 0,
+          "RETRYING": 0,
+          "SUCCEEDED": 0,
+          "DEAD": 60,
+          "SCHEDULED": 0,
+          "CANCELLED": 0
+        },
+        "totalAttempts": 120
+      },
+      "dlqListStatus": 200,
+      "dlqListCount": 60,
+      "dlqListLatencyMs": 61.11,
+      "bulkReplayStatus": 200,
+      "bulkReplayLatencyMs": 639.68,
+      "drainAfterReplay": {
+        "drained": true,
+        "drainMs": 651,
+        "snapshot": {
+          "counts": {
+            "PENDING": 0,
+            "IN_FLIGHT": 0,
+            "RETRYING": 0,
+            "SUCCEEDED": 60,
+            "DEAD": 0,
+            "SCHEDULED": 0,
+            "CANCELLED": 0
+          },
+          "totalAttempts": 180
+        },
+        "maxActiveWorkers": 4,
+        "maxPoolWaiting": 0
+      }
+    }
+  },
+  "redisMemoryHuman": "1.30M"
+}

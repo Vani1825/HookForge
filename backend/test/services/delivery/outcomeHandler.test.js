@@ -231,6 +231,62 @@ describe('OutcomeHandler', () => {
         { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
       );
     });
+
+    it('should honor numeric Retry-After header when larger than policy delay', async () => {
+      exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(100);
+      thresholdCircuitBreaker.recordResult.mockResolvedValue(null);
+      const fixedNow = 1_700_000_000_000;
+      const fixedClock = { now: () => fixedNow };
+
+      await handleOutcome(
+        mockDelivery,
+        deliveryOutcome.RATE_LIMITED,
+        { ...mockAttempt, statusCode: 429, responseHeaders: { 'Retry-After': '15' } },
+        mockEndpoint,
+        null,
+        fixedClock
+      );
+
+      expect(deliveryRepository.releaseLease).toHaveBeenCalledWith(
+        'delivery-1',
+        deliveryState.RETRYING,
+        new Date(fixedNow + 15000).toISOString(),
+        'Retryable failure',
+        { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
+      );
+    });
+
+    it('should honor HTTP-date Retry-After header and cap to max delay', async () => {
+      const config = (await import('../../../src/config/index.js')).default;
+      const originalMaxDelay = config.retry.maxDelayMs;
+      config.retry.maxDelayMs = 10000;
+      exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(100);
+      thresholdCircuitBreaker.recordResult.mockResolvedValue(null);
+      const fixedNow = 1_700_000_000_000;
+      const fixedClock = { now: () => fixedNow };
+      const retryDate = new Date(fixedNow + 30000).toUTCString();
+
+      try {
+        await handleOutcome(
+          mockDelivery,
+          deliveryOutcome.RATE_LIMITED,
+          { ...mockAttempt, statusCode: 429, responseHeaders: { 'retry-after': retryDate } },
+          mockEndpoint,
+          null,
+          fixedClock
+        );
+
+        expect(deliveryRepository.releaseLease).toHaveBeenCalledWith(
+          'delivery-1',
+          deliveryState.RETRYING,
+          new Date(fixedNow + 10000).toISOString(),
+          'Retryable failure',
+          { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
+        );
+      } finally {
+        config.retry.maxDelayMs = originalMaxDelay;
+      }
+    });
   });
 
   describe('handleOutcome with RETRY_LIMITED', () => {

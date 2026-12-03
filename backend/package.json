@@ -12,7 +12,7 @@
     "config:validate": "node scripts/validate-config.js",
     "test": "vitest run",
     "test:unit": "vitest run --exclude \"test/**/*.integration.test.js\" --exclude \"test/health.test.js\"",
-    "test:integration": "vitest run test/services/resilience/circuitBreakerPostgres.integration.test.js test/services/resilience/multiInstanceBackpressure.integration.test.js test/health.test.js --fileParallelism=false",
+    "test:integration": "vitest run test/services/resilience/circuitBreakerPostgres.integration.test.js test/services/resilience/multiInstanceBackpressure.integration.test.js test/health.test.js test/integration/phase8E2E.integration.test.js test/integration/phase8Chaos.integration.test.js --fileParallelism=false",
     "test:watch": "vitest",
     "benchmark": "node benchmark/cli.js",
     "test:e2e": "node scripts/verify-e2e.js",
