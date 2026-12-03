@@ -18,9 +18,9 @@ Complete every item before approving a production rollout.
 - [ ] Frontend production build succeeds (`npm run build --prefix frontend`) with `VITE_DEMO_MODE=false`.
 
 ## 3. Performance Verification
-- [ ] Isolated 10-scenario load suite (`node benchmark/phase8_load_suite.js`) reviewed against expected RPS & latency targets.
-- [ ] DB connection budget verified: `replicas * DATABASE_POOL_MAX + migrations + admin_reserve < PostgreSQL max_connections`.
-- [ ] Known global-advisory-lock ingestion ceiling (~38–47 RPS per single-node test) and `bulk-replay` batching behavior acknowledged for capacity sizing.
+- [ ] Isolated load suite (`node benchmark/phase8_load_suite.js`) and multi-container scaling suite (`node verification/phase9Step4LoadBenchmark.mjs`) reviewed against expected RPS & latency targets.
+- [ ] DB connection budget verified: `replicas * DATABASE_POOL_MAX + migrations + admin_reserve <= PostgreSQL max_connections` (with `DATABASE_STATEMENT_TIMEOUT_MS` & `DATABASE_QUERY_TIMEOUT_MS` configured).
+- [ ] Bulk replay batches bounded (`<= 500` UUIDs per request) and `SERVICE_ROLE` (`all`/`api`/`worker`) assigned appropriately for the target deployment topology.
 
 ## 4. Infrastructure Verification
 - [ ] Backend Docker image builds cleanly (`docker build ./backend`).

@@ -251,28 +251,42 @@ describe('Scheduling & Bulk Replay Service Layer', () => {
   });
 
   describe('bulkReplayDeliveries', () => {
-    it('should replay all DEAD deliveries successfully', async () => {
+    it('should replay all DEAD deliveries via set-based bulkReplayBatch', async () => {
       const id1 = '11111111-1111-1111-1111-111111111111';
       const id2 = '22222222-2222-2222-2222-222222222222';
 
-      const mockDead1 = { id: id1, endpointId: mockEndpointId, state: deliveryState.DEAD };
-      const mockDead2 = { id: id2, endpointId: mockEndpointId, state: deliveryState.DEAD };
-
-      const mockReplayed1 = { id: id1, endpointId: mockEndpointId, state: deliveryState.PENDING, attemptCount: 0 };
-      const mockReplayed2 = { id: id2, endpointId: mockEndpointId, state: deliveryState.PENDING, attemptCount: 0 };
-
-      deliveryRepository.findByIdAndTenant
-        .mockResolvedValueOnce(mockDead1) // check in bulkReplay
-        .mockResolvedValueOnce(mockDead1) // check in replayDelivery
-        .mockResolvedValueOnce(mockDead2)
-        .mockResolvedValueOnce(mockDead2);
-
-      deliveryRepository.releaseLease
-        .mockResolvedValueOnce(mockReplayed1)
-        .mockResolvedValueOnce(mockReplayed2);
+      const batchResult = {
+        total: 2,
+        successful: [
+          { id: id1, deliveryId: id1, endpointId: mockEndpointId, state: 'PENDING', attemptCount: 0 },
+          { id: id2, deliveryId: id2, endpointId: mockEndpointId, state: 'PENDING', attemptCount: 0 },
+        ],
+        replayed: [
+          { id: id1, deliveryId: id1, endpointId: mockEndpointId, state: 'PENDING', attemptCount: 0 },
+          { id: id2, deliveryId: id2, endpointId: mockEndpointId, state: 'PENDING', attemptCount: 0 },
+        ],
+        ineligible: [],
+        rejected: [],
+        summary: {
+          total: 2,
+          successfulCount: 2,
+          replayedCount: 2,
+          ineligibleCount: 0,
+          rejectedCount: 0,
+        },
+      };
+      deliveryRepository.bulkReplayBatch.mockResolvedValueOnce(batchResult);
 
       const result = await deliveryService.bulkReplayDeliveries([id1, id2], mockTenantId);
 
+      expect(deliveryRepository.bulkReplayBatch).toHaveBeenCalledWith(
+        [id1, id2],
+        mockTenantId,
+        expect.objectContaining({
+          onBeforeReplay: expect.any(Function),
+          onAfterReplay: expect.any(Function),
+        })
+      );
       expect(result.total).toBe(2);
       expect(result.successful).toHaveLength(2);
       expect(result.ineligible).toHaveLength(0);
@@ -285,19 +299,19 @@ describe('Scheduling & Bulk Replay Service Layer', () => {
       const succeededId = '22222222-2222-2222-2222-222222222222';
       const nonExistentId = '33333333-3333-3333-3333-333333333333';
 
-      const mockDead = { id: deadId, endpointId: mockEndpointId, state: deliveryState.DEAD };
-      const mockSucceeded = { id: succeededId, endpointId: mockEndpointId, state: deliveryState.SUCCEEDED };
-
-      deliveryRepository.findByIdAndTenant
-        .mockResolvedValueOnce(mockDead)
-        .mockResolvedValueOnce(mockDead)
-        .mockResolvedValueOnce(mockSucceeded)
-        .mockResolvedValueOnce(null);
-
-      deliveryRepository.releaseLease.mockResolvedValueOnce({
-        id: deadId,
-        endpointId: mockEndpointId,
-        state: deliveryState.PENDING,
+      deliveryRepository.bulkReplayBatch.mockResolvedValueOnce({
+        total: 3,
+        successful: [{ id: deadId, deliveryId: deadId, endpointId: mockEndpointId, state: 'PENDING' }],
+        replayed: [{ id: deadId, deliveryId: deadId, endpointId: mockEndpointId, state: 'PENDING' }],
+        ineligible: [{ id: succeededId, deliveryId: succeededId, state: 'SUCCEEDED', reason: 'only DEAD deliveries are eligible' }],
+        rejected: [{ id: nonExistentId, deliveryId: nonExistentId, reason: 'Delivery not found or access denied' }],
+        summary: {
+          total: 3,
+          successfulCount: 1,
+          replayedCount: 1,
+          ineligibleCount: 1,
+          rejectedCount: 1,
+        },
       });
 
       const result = await deliveryService.bulkReplayDeliveries(
@@ -308,27 +322,24 @@ describe('Scheduling & Bulk Replay Service Layer', () => {
       expect(result.total).toBe(3);
       expect(result.successful).toHaveLength(1);
       expect(result.successful[0].id).toBe(deadId);
-
       expect(result.ineligible).toHaveLength(1);
       expect(result.ineligible[0].id).toBe(succeededId);
       expect(result.ineligible[0].reason).toContain('only DEAD deliveries are eligible');
-
       expect(result.rejected).toHaveLength(1);
       expect(result.rejected[0].id).toBe(nonExistentId);
       expect(result.rejected[0].reason).toContain('not found');
     });
 
-    it('should deduplicate repeated delivery IDs within request to prevent duplicate execution', async () => {
+    it('should deduplicate repeated delivery IDs within request before calling bulkReplayBatch', async () => {
       const deadId = '11111111-1111-1111-1111-111111111111';
-      const mockDead = { id: deadId, endpointId: mockEndpointId, state: deliveryState.DEAD };
 
-      deliveryRepository.findByIdAndTenant
-        .mockResolvedValueOnce(mockDead)
-        .mockResolvedValueOnce(mockDead);
-
-      deliveryRepository.releaseLease.mockResolvedValueOnce({
-        id: deadId,
-        state: deliveryState.PENDING,
+      deliveryRepository.bulkReplayBatch.mockResolvedValueOnce({
+        total: 1,
+        successful: [{ id: deadId, deliveryId: deadId, state: 'PENDING' }],
+        replayed: [{ id: deadId, deliveryId: deadId, state: 'PENDING' }],
+        ineligible: [],
+        rejected: [],
+        summary: { total: 1, successfulCount: 1, replayedCount: 1, ineligibleCount: 0, rejectedCount: 0 },
       });
 
       const result = await deliveryService.bulkReplayDeliveries(
@@ -338,7 +349,16 @@ describe('Scheduling & Bulk Replay Service Layer', () => {
 
       expect(result.total).toBe(1);
       expect(result.successful).toHaveLength(1);
-      expect(deliveryRepository.releaseLease).toHaveBeenCalledTimes(1);
+      expect(deliveryRepository.bulkReplayBatch).toHaveBeenCalledTimes(1);
+      expect(deliveryRepository.bulkReplayBatch.mock.calls[0][0]).toEqual([deadId]);
+    });
+
+    it('should throw 400 when deliveryIds exceeds 500 unique items', async () => {
+      const ids = Array.from({ length: 501 }, (_, i) => `11111111-1111-1111-1111-${String(i).padStart(12, '0')}`);
+      await expect(
+        deliveryService.bulkReplayDeliveries(ids, mockTenantId)
+      ).rejects.toThrow('Cannot replay more than 500 deliveries');
+      expect(deliveryRepository.bulkReplayBatch).not.toHaveBeenCalled();
     });
 
     it('should throw 400 when deliveryIds is not an array', async () => {

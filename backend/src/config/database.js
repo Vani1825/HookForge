@@ -7,6 +7,15 @@ import pg from 'pg';
 import config from './index.js';
 import logger from '../utils/logger.js';
 import { sanitizeErrorMessage } from '../utils/redaction.js';
+import {
+  markManagedTransactionClient,
+  unmarkManagedTransactionClient,
+  isManagedTransactionClient,
+  registerTransactionHooks,
+  runTransactionHooks,
+} from './transactionHooks.js';
+
+export { isManagedTransactionClient, registerTransactionHooks };
 
 const { Pool } = pg;
 
@@ -18,6 +27,9 @@ export function buildPoolConfig(dbConfig = config.database) {
     max: dbConfig.poolMax,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
+    statement_timeout: dbConfig.statementTimeoutMs ?? 15000,
+    query_timeout: dbConfig.queryTimeoutMs ?? 20000,
+    application_name: dbConfig.applicationName || 'hookforge',
   };
   if (dbConfig.ssl) {
     base.ssl = dbConfig.ssl;
@@ -119,11 +131,17 @@ export async function query(text, params) {
  */
 export async function transaction(callback) {
   const client = await pool.connect();
+  markManagedTransactionClient(client);
   let rollbackError = null;
   try {
     await client.query('BEGIN');
     const result = await callback(client);
     await client.query('COMMIT');
+    await runTransactionHooks(client, 'commit', (err, phase) => {
+      logger.warn(`Transaction post-${phase} hook failed`, {
+        error: sanitizeErrorMessage(err?.message) || `Hook error during ${phase}`,
+      });
+    });
     return result;
   } catch (error) {
     try {
@@ -134,8 +152,14 @@ export async function transaction(callback) {
         error: sanitizeErrorMessage(rbErr?.message) || 'Rollback failed',
       });
     }
+    await runTransactionHooks(client, 'rollback', (err, phase) => {
+      logger.warn(`Transaction post-${phase} hook failed`, {
+        error: sanitizeErrorMessage(err?.message) || `Hook error during ${phase}`,
+      });
+    });
     throw error;
   } finally {
+    unmarkManagedTransactionClient(client);
     client.release(Boolean(rollbackError));
   }
 }
@@ -157,6 +181,17 @@ export async function closePool() {
     });
     throw error;
   }
+}
+
+/**
+ * Return current PostgreSQL connection pool statistics for monitoring gauges.
+ */
+export function getPoolStats() {
+  return {
+    totalCount: pool.totalCount ?? 0,
+    idleCount: pool.idleCount ?? 0,
+    waitingCount: pool.waitingCount ?? 0,
+  };
 }
 
 export default pool;

@@ -16,6 +16,56 @@ const __dirname = path.dirname(__filename);
 const { Pool } = pg;
 
 /**
+ * Extract numeric version prefix from a Flyway-style migration filename (`V10__name.sql`).
+ * @param {string} filename
+ * @returns {number|null}
+ */
+export function parseMigrationVersion(filename) {
+  const match = /^V(\d+)__.+\.sql$/i.exec(String(filename || ''));
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Sort migration filenames numerically by version (`V2` < `V9` < `V10`) with
+ * lexicographic tie-breaking, and reject duplicate version prefixes >= 10.
+ * Existing applied V9 migrations (`V9__endpoint_secret_rotation.sql` and
+ * `V9__rbac_audit_and_security_alerts.sql`) remain supported without renaming.
+ *
+ * @param {Array<string>} files
+ * @returns {Array<string>}
+ */
+export function sortAndValidateMigrationFiles(files) {
+  const sqlFiles = files.filter((file) => file.endsWith('.sql'));
+  const byVersion = new Map();
+
+  for (const file of sqlFiles) {
+    const version = parseMigrationVersion(file);
+    if (version !== null && version >= 10) {
+      const existing = byVersion.get(version) || [];
+      existing.push(file);
+      byVersion.set(version, existing);
+    }
+  }
+
+  for (const [version, matches] of byVersion.entries()) {
+    if (matches.length > 1) {
+      throw new Error(
+        `Duplicate migration version prefix V${version} detected (${matches.join(', ')}). Allocate sequential unique prefixes.`
+      );
+    }
+  }
+
+  return [...sqlFiles].sort((a, b) => {
+    const va = parseMigrationVersion(a);
+    const vb = parseMigrationVersion(b);
+    if (va !== null && vb !== null && va !== vb) {
+      return va - vb;
+    }
+    return a.localeCompare(b);
+  });
+}
+
+/**
  * Run pending SQL migrations against the configured PostgreSQL database.
  * @param {Object} [options]
  * @param {Object} [options.dbConfig=config.database] - Database connection config
@@ -49,12 +99,9 @@ export async function runMigrations({
     );
     const appliedSet = new Set(appliedRows.map((r) => r.name));
 
-    // Get all migration files sorted
+    // Get all migration files sorted numerically by version
     const migrationsDir = path.join(__dirname, '../migrations');
-    const files = fs
-      .readdirSync(migrationsDir)
-      .filter((file) => file.endsWith('.sql'))
-      .sort();
+    const files = sortAndValidateMigrationFiles(fs.readdirSync(migrationsDir));
 
     for (const file of files) {
       if (appliedSet.has(file)) {
@@ -116,6 +163,17 @@ export async function runMigrations({
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+function isDirectExecution() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return path.resolve(process.argv[1]) === __filename;
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
   runMigrations();
 }

@@ -91,7 +91,7 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
 
     query.mockImplementation(async (sql, params) => {
       // System check: not saturated
-      if (sql.includes('SELECT 1 FROM deliveries\n    WHERE state IN')) {
+      if (!sql.includes('e.tenant_id')) {
         return { rows: [] };
       }
       // Tenant check: tenant 1 is saturated, tenant 2 is not
@@ -205,23 +205,21 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
   });
 
   describe('Microcache, Concurrency & Distributed Multi-Instance Protection', () => {
-    it('9. Transaction client executes advisory lock and count queries for system and tenant', async () => {
+    it('9. Transaction client avoids global system lock below boundary and uses per-tenant lock', async () => {
       setBackpressureConfig({ maxPendingSystem: 1000, maxPendingTenant: 100, cacheTtlMs: 200 });
       const mockTxClient = { query: vi.fn().mockResolvedValue({ rows: [] }) };
 
       // Check with transaction client (as passed by eventIngestService)
       await checkIngestCapacity(tenant1, mockTxClient);
 
-      // System lock + System count + Tenant lock + Tenant count = 4 queries executed on DB
-      expect(mockTxClient.query).toHaveBeenCalledTimes(4);
+      // System count (no global lock far below limit) + Tenant lock + Tenant count = 3 queries
+      expect(mockTxClient.query).toHaveBeenCalledTimes(3);
 
       const calls = mockTxClient.query.mock.calls;
-      expect(calls[0][0]).toContain('pg_advisory_xact_lock');
-      expect(calls[0][0]).toContain('hookforge:backpressure:system');
-      expect(calls[1][0]).toContain('deliveries');
-      expect(calls[2][0]).toContain('pg_advisory_xact_lock');
-      expect(calls[2][0]).toContain('hookforge:backpressure:tenant:');
-      expect(calls[3][0]).toContain('deliveries');
+      expect(calls[0][0]).toContain('deliveries');
+      expect(calls[0][0]).not.toContain('pg_advisory_xact_lock');
+      expect(calls[1][0]).toContain('pg_advisory_xact_lock(2002, hashtext($1))');
+      expect(calls[2][0]).toContain('deliveries');
 
       const stats = getCacheStats();
       expect(stats.systemCache.saturated).toBe(false);
@@ -319,7 +317,7 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
           if (sql.includes('pg_advisory_xact_lock')) {
             return { rows: [] };
           }
-          if (sql.includes('SELECT count(*)::int AS count\n    FROM (\n      SELECT 1 FROM deliveries\n')) {
+          if (!sql.includes('e.tenant_id')) {
             return { rows: [{ count: 0 }] }; // system not saturated
           }
           if (params && params[0] === tenant1) {
@@ -437,8 +435,9 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
       ).resolves.not.toThrow();
     });
 
-    it('17. Multi-instance coordination acquires transaction advisory locks in PostgreSQL', async () => {
+    it('17. Multi-instance PG fallback avoids global lock at low depth and enforces boundary lock near cap', async () => {
       setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000 });
+      let simulatedSystemDepth = 1000;
       const mockTxClient = {
         query: vi.fn().mockImplementation(async (sql, params) => {
           if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
@@ -446,34 +445,48 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
             return { rows: [{ count: 0 }] };
           }
           if (sql.includes('count(*)::int AS count')) {
-            return { rows: [{ count: 1000 }] };
+            return { rows: [{ count: simulatedSystemDepth }] };
           }
           return { rows: [] };
         }),
       };
 
+      // Well below threshold: only per-tenant advisory lock acquired (no global system lock)
       await checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1 });
-
-      // Verifies that transaction client acquired both advisory locks to coordinate instances
-      expect(mockTxClient.query).toHaveBeenCalledWith(
-        expect.stringContaining("pg_advisory_xact_lock(hashtext('hookforge:backpressure:system'))")
+      expect(mockTxClient.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('pg_advisory_xact_lock(2001, 0)'),
+        expect.anything()
       );
       expect(mockTxClient.query).toHaveBeenCalledWith(
-        expect.stringContaining("pg_advisory_xact_lock(hashtext('hookforge:backpressure:tenant:' || $1))"),
+        expect.stringContaining('pg_advisory_xact_lock(2002, hashtext($1))'),
         [tenant1]
+      );
+
+      // Near saturation boundary: strict boundary lock (2001, 0) IS acquired
+      mockTxClient.query.mockClear();
+      simulatedSystemDepth = 49900;
+      await checkIngestCapacity(tenant1, mockTxClient, { deliveryCount: 1, forceRefresh: true });
+      expect(mockTxClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('pg_advisory_xact_lock(2001, 0)'),
+        []
       );
     });
 
-    it('18. Deterministic lock acquisition order (System then Tenant) prevents deadlocks', async () => {
+    it('18. Deterministic boundary lock acquisition order (System then Tenant) prevents deadlocks', async () => {
       setBackpressureConfig({ maxPendingSystem: 50000, maxPendingTenant: 10000 });
       const lockOrder = [];
 
       const mockTxClient = {
         query: vi.fn().mockImplementation(async (sql) => {
-          if (sql.includes('hookforge:backpressure:system')) {
+          if (sql.includes('pg_advisory_xact_lock(2001, 0)')) {
             lockOrder.push('system');
-          } else if (sql.includes('hookforge:backpressure:tenant:')) {
+            return { rows: [] };
+          } else if (sql.includes('pg_advisory_xact_lock(2002, hashtext($1))')) {
             lockOrder.push('tenant');
+            return { rows: [] };
+          }
+          if (!sql.includes('e.tenant_id')) {
+            return { rows: [{ count: 49950 }] }; // Inside boundary zone
           }
           return { rows: [{ count: 0 }] };
         }),
@@ -490,7 +503,7 @@ describe('Ingestion Backpressure & Queue Safeguards', () => {
       const mockTxClient = {
         query: vi.fn().mockImplementation(async (sql, params) => {
           if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
-          if (sql.includes('SELECT count(*)::int AS count\n    FROM (\n      SELECT 1 FROM deliveries\n')) {
+          if (!sql.includes('e.tenant_id')) {
             return { rows: [{ count: 100 }] }; // System has plenty of room
           }
           if (params && params[0] === tenant1) {

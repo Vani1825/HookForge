@@ -4,12 +4,26 @@
  */
 
 import { query } from '../../config/database.js';
+import {
+  isManagedTransactionClient,
+  registerTransactionHooks,
+} from '../../config/transactionHooks.js';
 import config from '../../config/index.js';
 import { createEndpoint } from '../../domain/models/endpoint.js';
 import { circuitState } from '../../domain/circuitState.js';
 import { encryptSecret, decryptSecret } from '../../utils/secretEncryption.js';
 import { consumeCircuitUpdateContext } from '../../services/resilience/circuitContextStore.js';
 import logger from '../../utils/logger.js';
+import cacheService from '../../services/cache/cacheService.js';
+import { isRedisCommandReady } from '../../config/redis.js';
+
+function invalidateEndpointCacheAsync(tenantId, endpointId) {
+  if (!tenantId || !endpointId || !isRedisCommandReady()) return;
+  Promise.all([
+    cacheService.del(`tenant:${tenantId}:endpoint:${endpointId}`),
+    cacheService.del(`tenant:${tenantId}:endpoints:list`),
+  ]).catch(() => {});
+}
 
 // Row mapper for Endpoint domain model
 function mapRowToEndpoint(row) {
@@ -326,22 +340,41 @@ export async function findActiveByTenant(tenantId, client = null) {
  */
 export async function findDueEndpoints(limit = 50, client = null) {
   const sql = `
-    SELECT
-      e.*,
-      MIN(d.next_attempt_at) AS earliest_due
-    FROM deliveries d
-    JOIN endpoints e ON d.endpoint_id = e.id
-    WHERE d.state IN ('PENDING', 'RETRYING')
-      AND d.next_attempt_at <= now()
-      AND e.active = true
-      AND d.seq = (
-        SELECT MIN(d2.seq)
-        FROM deliveries d2
-        WHERE d2.endpoint_id = d.endpoint_id
-          AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
-      )
-    GROUP BY e.id
-    ORDER BY earliest_due ASC
+    WITH due_endpoints AS (
+      SELECT
+        e.*,
+        MIN(d.next_attempt_at) AS earliest_due
+      FROM deliveries d
+      JOIN endpoints e ON d.endpoint_id = e.id
+      WHERE d.state IN ('PENDING', 'RETRYING')
+        AND d.next_attempt_at <= now()
+        AND e.active = true
+        AND (
+          e.circuit_state IS NULL
+          OR e.circuit_state != 'OPEN'
+          OR e.circuit_until IS NULL
+          OR e.circuit_until <= now()
+        )
+        AND d.seq = (
+          SELECT MIN(d2.seq)
+          FROM deliveries d2
+          WHERE d2.endpoint_id = d.endpoint_id
+            AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
+        )
+      GROUP BY e.id
+    ),
+    ranked_endpoints AS (
+      SELECT
+        *,
+        ROW_NUMBER() OVER (
+          PARTITION BY tenant_id
+          ORDER BY earliest_due ASC, id ASC
+        ) AS tenant_rank
+      FROM due_endpoints
+    )
+    SELECT *
+    FROM ranked_endpoints
+    ORDER BY tenant_rank ASC, earliest_due ASC
     LIMIT $1
   `;
 
@@ -514,7 +547,11 @@ export async function releaseCircuitProbe(
 
   try {
     const result = await query(sql, params);
-    return result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    const updated = result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    if (updated) {
+      invalidateEndpointCacheAsync(updated.tenantId, updated.id);
+    }
+    return updated;
   } catch (error) {
     logger.error('Failed to release circuit probe', {
       error: error.message,
@@ -675,7 +712,11 @@ export async function saveCircuit(endpointId, update, options = {}) {
 
   try {
     const result = await query(sql, params);
-    return result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    const updated = result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    if (updated && (isFailure || previousState !== 'CLOSED')) {
+      invalidateEndpointCacheAsync(updated.tenantId, updated.id);
+    }
+    return updated;
   } catch (error) {
     logger.error('Failed to save circuit state', {
       error: error.message,
@@ -688,15 +729,32 @@ export async function saveCircuit(endpointId, update, options = {}) {
 /**
  * Deactivate an endpoint.
  */
-export async function deactivate(endpointId) {
+export async function deactivate(endpointId, client = null) {
   const sql = `
     UPDATE endpoints
     SET active = false
     WHERE id = $1
+    RETURNING id, tenant_id
   `;
 
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
   try {
-    await query(sql, [endpointId]);
+    const result = await queryFn(sql, [endpointId]);
+    const row = result?.rows?.[0];
+    if (row) {
+      if (client && isManagedTransactionClient(client)) {
+        registerTransactionHooks(client, {
+          onCommit: async () => {
+            invalidateEndpointCacheAsync(row.tenant_id, row.id);
+          },
+        });
+      } else {
+        invalidateEndpointCacheAsync(row.tenant_id, row.id);
+      }
+      return { id: row.id, tenantId: row.tenant_id, active: false };
+    }
+    return null;
   } catch (error) {
     logger.error('Failed to deactivate endpoint', {
       error: error.message,

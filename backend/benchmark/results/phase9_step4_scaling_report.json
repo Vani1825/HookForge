@@ -1,0 +1,187 @@
+{
+  "generatedAt": "2026-12-03T14:26:59.703Z",
+  "workload": {
+    "tenants": 6,
+    "endpointsPerTenant": 4,
+    "ingestRequests": 240,
+    "ingestConcurrency": 48,
+    "outboundDeliveries": 960,
+    "bulkReplayIds": 100
+  },
+  "topologies": {
+    "1_replica": {
+      "replicas": 1,
+      "ingest": {
+        "totalRequests": 240,
+        "succeeded": 240,
+        "throttled": 0,
+        "failed": 0,
+        "totalDurationMs": 22134.33,
+        "throughputRps": 10.84,
+        "latencies": {
+          "minMs": 525.61,
+          "maxMs": 10099.15,
+          "avgMs": 4355.55,
+          "p50Ms": 3351.68,
+          "p90Ms": 9124.12,
+          "p95Ms": 9547.52,
+          "p99Ms": 10016.39
+        }
+      },
+      "drain": {
+        "endToEndMs": 30786,
+        "totalDeliveries": 960,
+        "endToEndDeliveryThroughputRps": 31.18
+      },
+      "bulkReplay100LatencyMs": 58.47,
+      "resources": {
+        "peakAggregateDbPoolTotal": 20,
+        "peakAggregateDbPoolWaiting": 34,
+        "peakAggregateActiveWorkers": 50,
+        "peakObservedQueueBacklog": 720,
+        "redisAvgPingMs": 3.03,
+        "redisMemoryHuman": "1.48M",
+        "perReplicaPost": [
+          {
+            "url": "http://127.0.0.1:18081",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 178.16,
+            "heapUsedMb": 45.73
+          }
+        ]
+      }
+    },
+    "2_replicas": {
+      "replicas": 2,
+      "ingest": {
+        "totalRequests": 240,
+        "succeeded": 240,
+        "throttled": 0,
+        "failed": 0,
+        "totalDurationMs": 3642.13,
+        "throughputRps": 65.9,
+        "latencies": {
+          "minMs": 35.41,
+          "maxMs": 1877.29,
+          "avgMs": 670.16,
+          "p50Ms": 638.37,
+          "p90Ms": 1276.92,
+          "p95Ms": 1390.11,
+          "p99Ms": 1610.49
+        }
+      },
+      "drain": {
+        "endToEndMs": 8485,
+        "totalDeliveries": 960,
+        "endToEndDeliveryThroughputRps": 113.14
+      },
+      "bulkReplay100LatencyMs": 68.9,
+      "resources": {
+        "peakAggregateDbPoolTotal": 40,
+        "peakAggregateDbPoolWaiting": 17,
+        "peakAggregateActiveWorkers": 100,
+        "peakObservedQueueBacklog": 761,
+        "redisAvgPingMs": 2.18,
+        "redisMemoryHuman": "1.51M",
+        "perReplicaPost": [
+          {
+            "url": "http://127.0.0.1:18081",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 225.73,
+            "heapUsedMb": 52.34
+          },
+          {
+            "url": "http://127.0.0.1:18082",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 161.99,
+            "heapUsedMb": 48.19
+          }
+        ]
+      }
+    },
+    "3_replicas": {
+      "replicas": 3,
+      "ingest": {
+        "totalRequests": 240,
+        "succeeded": 240,
+        "throttled": 0,
+        "failed": 0,
+        "totalDurationMs": 2703.52,
+        "throughputRps": 88.77,
+        "latencies": {
+          "minMs": 28.52,
+          "maxMs": 1234.3,
+          "avgMs": 466.39,
+          "p50Ms": 410.81,
+          "p90Ms": 789.66,
+          "p95Ms": 910.84,
+          "p99Ms": 1108.97
+        }
+      },
+      "drain": {
+        "endToEndMs": 7951,
+        "totalDeliveries": 960,
+        "endToEndDeliveryThroughputRps": 120.74
+      },
+      "bulkReplay100LatencyMs": 32.66,
+      "resources": {
+        "peakAggregateDbPoolTotal": 60,
+        "peakAggregateDbPoolWaiting": 16,
+        "peakAggregateActiveWorkers": 150,
+        "peakObservedQueueBacklog": 799,
+        "redisAvgPingMs": 5.62,
+        "redisMemoryHuman": "1.54M",
+        "perReplicaPost": [
+          {
+            "url": "http://127.0.0.1:18081",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 235.88,
+            "heapUsedMb": 80.71
+          },
+          {
+            "url": "http://127.0.0.1:18082",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 131.78,
+            "heapUsedMb": 33.09
+          },
+          {
+            "url": "http://127.0.0.1:18083",
+            "dbPoolTotal": 20,
+            "dbPoolIdle": 20,
+            "dbPoolWaiting": 0,
+            "activeWorkers": 50,
+            "workerUtilizationRatio": 1,
+            "queueBacklog": 0,
+            "rssMb": 109.95,
+            "heapUsedMb": 34.43
+          }
+        ]
+      }
+    }
+  }
+}

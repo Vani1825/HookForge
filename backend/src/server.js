@@ -17,11 +17,46 @@ import { sanitizeErrorMessage } from './utils/redaction.js';
 let server;
 let handlersRegistered = false;
 
+function registerProcessHandlers() {
+  if (handlersRegistered) {
+    return;
+  }
+  handlersRegistered = true;
+
+  // Handle graceful shutdown
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  // Handle uncaught exceptions
+  process.on('uncaughtException', (err) => {
+    logger.error('Uncaught exception', {
+      error: sanitizeErrorMessage(err?.message) || 'Uncaught exception',
+    });
+    process.exit(1);
+  });
+
+  // Handle unhandled promise rejections
+  process.on('unhandledRejection', (reason) => {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    logger.error('Unhandled rejection', {
+      error: sanitizeErrorMessage(message) || 'Unhandled rejection',
+    });
+    process.exit(1);
+  });
+}
+
 async function startServer() {
   try {
     // Test database connection with bounded startup retries
     logger.info('Testing database connection...');
     await testConnection({ maxAttempts: 5, retryDelayMs: 1500 });
+
+    // Initialize Redis client before listening so first requests & dispatcher polls see Redis ready
+    logger.info('Initializing Redis connection...');
+    await initRedis();
+
+    // Register lifecycle signal handlers before binding port or starting background workers
+    registerProcessHandlers();
 
     // Start HTTP server and wait until port is listening
     await new Promise((resolve, reject) => {
@@ -31,6 +66,7 @@ async function startServer() {
           port: typeof addr === 'object' && addr ? addr.port : config.port,
           host: typeof addr === 'object' && addr ? addr.address : (config.host || '0.0.0.0'),
           env: config.nodeEnv,
+          serviceRole: config.serviceRole || 'all',
         });
         resolve(server);
       });
@@ -40,37 +76,12 @@ async function startServer() {
       });
     });
 
-    // Initialize Redis client before starting dispatcher so initial polls have Redis available
-    logger.info('Initializing Redis connection...');
-    await initRedis();
-
-    // Start delivery dispatcher after successful server, DB & Redis initialization
-    logger.info('Starting delivery dispatcher...');
-    startDispatcher();
-
-    if (!handlersRegistered) {
-      handlersRegistered = true;
-
-      // Handle graceful shutdown
-      process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-      process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-
-      // Handle uncaught exceptions
-      process.on('uncaughtException', (err) => {
-        logger.error('Uncaught exception', {
-          error: sanitizeErrorMessage(err?.message) || 'Uncaught exception',
-        });
-        process.exit(1);
-      });
-
-      // Handle unhandled promise rejections
-      process.on('unhandledRejection', (reason) => {
-        const message = reason instanceof Error ? reason.message : String(reason);
-        logger.error('Unhandled rejection', {
-          error: sanitizeErrorMessage(message) || 'Unhandled rejection',
-        });
-        process.exit(1);
-      });
+    // Start delivery dispatcher unless running in API-only role
+    if (config.serviceRole !== 'api') {
+      logger.info('Starting delivery dispatcher...');
+      startDispatcher();
+    } else {
+      logger.info('Skipping dispatcher startup because SERVICE_ROLE=api');
     }
   } catch (error) {
     logger.error('Failed to start server', {
@@ -79,6 +90,10 @@ async function startServer() {
     process.exit(1);
   }
 }
+
+const DEFAULT_DISPATCHER_SHUTDOWN_TIMEOUT_MS =
+  (config?.http?.connectTimeoutMs ?? 3000) + (config?.http?.readTimeoutMs ?? 10000) + 2000;
+const DEFAULT_FORCE_SHUTDOWN_TIMEOUT_MS = DEFAULT_DISPATCHER_SHUTDOWN_TIMEOUT_MS + 5000;
 
 /**
  * Create an idempotent graceful shutdown handler.
@@ -91,8 +106,8 @@ export function createGracefulShutdown({
   closePoolFn = closePool,
   closeRedisFn = closeRedis,
   exitFn = process.exit,
-  dispatcherTimeoutMs = 5000,
-  forceTimeoutMs = 10000,
+  dispatcherTimeoutMs = DEFAULT_DISPATCHER_SHUTDOWN_TIMEOUT_MS,
+  forceTimeoutMs = DEFAULT_FORCE_SHUTDOWN_TIMEOUT_MS,
 } = {}) {
   let shutdownPromise = null;
 
@@ -115,12 +130,19 @@ export function createGracefulShutdown({
       }
 
       let serverCloseError = null;
+      let httpClosed = false;
       const httpServer = getServer();
 
       // Stop accepting new HTTP requests immediately while draining in-flight HTTP work & dispatcher
       const closeServerPromise = httpServer
         ? new Promise((resolve) => {
+            let forceHttpTimer = null;
             httpServer.close((err) => {
+              httpClosed = true;
+              if (forceHttpTimer) {
+                clearTimeout(forceHttpTimer);
+                forceHttpTimer = null;
+              }
               if (err) {
                 serverCloseError = err;
                 logger.error('Error closing HTTP server', { error: err.message });
@@ -131,6 +153,20 @@ export function createGracefulShutdown({
             });
             if (typeof httpServer.closeIdleConnections === 'function') {
               httpServer.closeIdleConnections();
+            }
+            if (typeof httpServer.closeAllConnections === 'function') {
+              const httpDrainCapMs = Math.min(dispatcherTimeoutMs, 5000);
+              forceHttpTimer = setTimeout(() => {
+                if (!httpClosed) {
+                  logger.warn('Forcing remaining open HTTP connections closed during shutdown', {
+                    httpDrainCapMs,
+                  });
+                  httpServer.closeAllConnections();
+                }
+              }, httpDrainCapMs);
+              if (forceHttpTimer?.unref) {
+                forceHttpTimer.unref();
+              }
             }
           })
         : Promise.resolve();

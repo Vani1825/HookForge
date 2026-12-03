@@ -1,0 +1,117 @@
+{
+  "generatedAt": "2026-12-03T14:19:52.046Z",
+  "scenarios": {
+    "B1_two_replicas": {
+      "label": "Two backend replicas process concurrent events",
+      "status": "PASSED",
+      "durationMs": 22507,
+      "detail": {
+        "upstreams": [
+          "172.25.0.5:8080",
+          "172.25.0.7:8080, 172.25.0.5:8080"
+        ],
+        "counts": {
+          "SUCCEEDED": 40
+        },
+        "receiverHits": 40
+      }
+    },
+    "B2_B3_B8_B13_three_replicas_isolation_uniqueness": {
+      "label": "Three replicas concurrent ingestion, tenant isolation, zero duplicate delivery claims, and LB routing",
+      "status": "PASSED",
+      "durationMs": 7356,
+      "detail": {
+        "upstreams": [
+          "172.25.0.5:8080",
+          "172.25.0.7:8080",
+          "172.25.0.6:8080"
+        ],
+        "totalHits": 150,
+        "uniqueDeliveries": 150
+      }
+    },
+    "B4_shared_tenant_quota": {
+      "label": "Shared 5000-pending tenant quota across 3 replicas rejects over-admission",
+      "status": "PASSED",
+      "durationMs": 3124,
+      "detail": {
+        "seeded": 4990,
+        "accepted": 10,
+        "throttled": 15,
+        "dbPendingCount": 5000
+      }
+    },
+    "B5_shared_rate_limiting": {
+      "label": "Shared Redis inbound API & outbound per-endpoint rate limiting across 3 replicas",
+      "status": "PASSED",
+      "durationMs": 7768,
+      "detail": {
+        "inboundOk": 99,
+        "inbound429": 51,
+        "outboundDrainMsFor10At2Rps": 5595
+      }
+    },
+    "B6_api_key_revocation_propagation": {
+      "label": "API key revocation on replica-1 immediately blocks cached auth on replica-2 & replica-3",
+      "status": "PASSED",
+      "durationMs": 346,
+      "detail": {
+        "revokedImmediatelyAcrossAll3Replicas": true
+      }
+    },
+    "B7_secret_rotation_propagation": {
+      "label": "Endpoint secret rotation with zero grace invalidates cache and uses new HMAC across replicas",
+      "status": "PASSED",
+      "durationMs": 584,
+      "detail": {
+        "newSecretPrefix": "whsec_XwYm",
+        "signatureVerifiedWithNewSecret": true
+      }
+    },
+    "B9_B10_worker_crash_and_replica_recovery": {
+      "label": "Worker SIGKILL leaves IN_FLIGHT delivery recovered by another replica LeaseReaper",
+      "status": "PASSED",
+      "durationMs": 80200,
+      "detail": {
+        "counts": {
+          "SUCCEEDED": 1
+        },
+        "attemptsRecorded": 1,
+        "recoveredByReplica": "app-2"
+      }
+    },
+    "B11_redis_outage_and_recovery": {
+      "label": "Replicas survive Redis stop, fall back gracefully in staging, and auto-reconnect when Redis returns",
+      "status": "PASSED",
+      "durationMs": 8156,
+      "detail": {
+        "all3ReplicasAutoReconnected": true,
+        "promHasRedisReconnectionsMetric": true
+      }
+    },
+    "B12_postgres_transient_failure": {
+      "label": "Replicas degrade cleanly on brief PostgreSQL pause and recover automatically on unpause",
+      "status": "PASSED",
+      "durationMs": 4525,
+      "detail": {
+        "failedHealthStatus": 503,
+        "recoveredAllReplicas": true
+      }
+    },
+    "B14_graceful_shutdown_and_lb_removal": {
+      "label": "Graceful SIGTERM drains in-flight webhook and Nginx fails over seamlessly on replica removal",
+      "status": "PASSED",
+      "durationMs": 18891,
+      "detail": {
+        "app2GracefulStopMs": 1972,
+        "app2ExitCode": 0,
+        "totalDelivered": 32
+      }
+    }
+  },
+  "recovery": {},
+  "summary": {
+    "passedCount": 10,
+    "failedCount": 0
+  }
+}

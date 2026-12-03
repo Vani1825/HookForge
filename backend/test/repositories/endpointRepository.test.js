@@ -549,7 +549,7 @@ describe('EndpointRepository', () => {
   });
 
   describe('findDueEndpoints', () => {
-    it('should query due endpoints ordered by earliest_due with limit', async () => {
+    it('should query due endpoints with tenant-fair ranking, open-circuit exclusion, and FIFO preservation', async () => {
       const { query } = await import('../../src/config/database.js');
       const mockRow = {
         id: mockEndpointId,
@@ -571,15 +571,19 @@ describe('EndpointRepository', () => {
       const results = await endpointRepository.findDueEndpoints(25);
 
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('SELECT\n      e.*,\n      MIN(d.next_attempt_at) AS earliest_due'),
+        expect.stringContaining('PARTITION BY tenant_id'),
         [25]
       );
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('WHERE d.state IN (\'PENDING\', \'RETRYING\')'),
+        expect.stringContaining("WHERE d.state IN ('PENDING', 'RETRYING')"),
         [25]
       );
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('ORDER BY earliest_due ASC'),
+        expect.stringContaining("e.circuit_state != 'OPEN'"),
+        [25]
+      );
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY tenant_rank ASC, earliest_due ASC'),
         [25]
       );
       expect(results).toHaveLength(1);

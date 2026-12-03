@@ -12,6 +12,7 @@ HookForge is an event-driven webhook delivery platform built with Node.js, Expre
 ## Documentation
 
 - [Installation, Local Development & Production Deployment Guide](./docs/operations/deployment-and-setup.md)
+- [Distributed Architecture, Scaling, Redis, Worker & Pool Sizing Guide](./docs/operations/scaling-and-architecture.md)
 - [API Reference & Webhook Integration Guide](./docs/api/api-and-webhooks.md)
 - [Load Testing, Failure Recovery & Troubleshooting Guide](./docs/operations/load-testing-and-recovery.md)
 - [Backup & Recovery Procedures](./docs/operations/backup-recovery.md)

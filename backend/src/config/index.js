@@ -131,6 +131,19 @@ function parseTimeoutMs(val, defaultMs, varName) {
   return ms;
 }
 
+const ALLOWED_SERVICE_ROLES = new Set(['all', 'api', 'worker']);
+
+export function parseServiceRole(val) {
+  if (val === undefined || val === null || String(val).trim() === '') {
+    return 'all';
+  }
+  const normalized = String(val).trim().toLowerCase();
+  if (!ALLOWED_SERVICE_ROLES.has(normalized)) {
+    throw new Error(`SERVICE_ROLE must be one of: ${Array.from(ALLOWED_SERVICE_ROLES).join(', ')}`);
+  }
+  return normalized;
+}
+
 /**
  * Parse PostgreSQL SSL configuration.
  * Supports: false/0 (disabled), true/1/require (verify CA), no-verify (TLS without CA check).
@@ -313,6 +326,7 @@ const configSchema = z.object({
     workerConcurrency: z.number().int().min(1).safe(),
     leaseMarginMs: z.number().finite().positive(),
     reaperIntervalMs: z.number().finite().positive(),
+    deliveryOutageDivisor: z.number().int().positive().safe().optional(),
   }),
   circuit: z.object({
     failureThreshold: z.number().int().min(1).safe(),
@@ -332,10 +346,13 @@ const configSchema = z.object({
     maxPendingTenant: z.number().int().positive().safe(),
     retryAfterSeconds: z.number().int().positive().safe(),
     cacheTtlMs: z.number().int().positive().safe(),
+    reservationTtlMs: z.number().int().positive().safe().optional(),
+    reconcileIntervalMs: z.number().int().positive().safe().optional(),
   }),
   ssrf: z.object({
     allowLocal: z.boolean(),
     enforceDns: z.boolean(),
+    allowedTestHosts: z.array(z.string()).optional(),
   }),
   cors: z.object({
     allowedOrigins: z.array(z.string()),
@@ -359,6 +376,10 @@ const configSchema = z.object({
     keyPrefix: z.string(),
     connectTimeoutMs: z.number().int().positive().safe(),
     commandTimeoutMs: z.number().int().positive().safe(),
+    reconnectBaseDelayMs: z.number().int().positive().safe().optional(),
+    reconnectMaxDelayMs: z.number().int().positive().safe().optional(),
+    circuitFailureThreshold: z.number().int().positive().safe().optional(),
+    circuitCooldownMs: z.number().int().positive().safe().optional(),
     cacheTtlSeconds: z.object({
       endpoint: z.number().int().positive().safe(),
       endpointsList: z.number().int().positive().safe(),
@@ -514,6 +535,9 @@ export function validateConfig(cfg, env = process.env) {
     ) {
       throw new Error('SSRF_ALLOW_LOCAL must not be enabled in production');
     }
+    if (env.SSRF_ALLOW_TEST_HOSTS && String(env.SSRF_ALLOW_TEST_HOSTS).trim() !== '') {
+      throw new Error('SSRF_ALLOW_TEST_HOSTS must not be enabled in production');
+    }
   }
 
   validateEncryptionKey(cfg.security.webhookSecretEncryptionKey, cfg.nodeEnv);
@@ -561,6 +585,7 @@ export function loadConfig(env = process.env) {
     port: parsePort(env.PORT, 8080, 'PORT'),
     host: (env.HOST && String(env.HOST).trim()) || '0.0.0.0',
     nodeEnv,
+    serviceRole: parseServiceRole(env.SERVICE_ROLE),
 
     // Database
     database: {
@@ -571,6 +596,17 @@ export function loadConfig(env = process.env) {
       port: dbPort,
       database: dbName,
       poolMax: parsePositiveSafeInt(env.DATABASE_POOL_MAX, 20, 'DATABASE_POOL_MAX'),
+      statementTimeoutMs: parseNonNegativeSafeInt(
+        env.DATABASE_STATEMENT_TIMEOUT_MS,
+        15000,
+        'DATABASE_STATEMENT_TIMEOUT_MS'
+      ),
+      queryTimeoutMs: parseNonNegativeSafeInt(
+        env.DATABASE_QUERY_TIMEOUT_MS,
+        20000,
+        'DATABASE_QUERY_TIMEOUT_MS'
+      ),
+      applicationName: (env.DATABASE_APPLICATION_NAME && String(env.DATABASE_APPLICATION_NAME).trim()) || 'hookforge',
       ssl: parseDatabaseSsl(env.DATABASE_SSL),
     },
 
@@ -604,6 +640,11 @@ export function loadConfig(env = process.env) {
       reaperIntervalMs: resolveDuration(env.DISPATCHER_REAPER_INTERVAL, '60s', {
         varName: 'DISPATCHER_REAPER_INTERVAL',
       }),
+      deliveryOutageDivisor: parsePositiveSafeInt(
+        env.RATE_LIMIT_DELIVERY_OUTAGE_DIVISOR,
+        2,
+        'RATE_LIMIT_DELIVERY_OUTAGE_DIVISOR'
+      ),
     },
 
     // Circuit breaker (from reference: failureThreshold=5, openDuration=1m)
@@ -665,6 +706,16 @@ export function loadConfig(env = process.env) {
         500,
         'BACKPRESSURE_CACHE_TTL_MS'
       ),
+      reservationTtlMs: parsePositiveSafeInt(
+        env.BACKPRESSURE_RESERVATION_TTL_MS,
+        10000,
+        'BACKPRESSURE_RESERVATION_TTL_MS'
+      ),
+      reconcileIntervalMs: parsePositiveSafeInt(
+        env.BACKPRESSURE_RECONCILE_INTERVAL_MS,
+        500,
+        'BACKPRESSURE_RECONCILE_INTERVAL_MS'
+      ),
     },
 
     // SSRF protection configuration
@@ -674,6 +725,12 @@ export function loadConfig(env = process.env) {
         (parseBoolean(env.SSRF_ALLOW_LOCAL, false, 'SSRF_ALLOW_LOCAL') ||
           parseBoolean(env.ALLOW_LOCAL_WEBHOOKS, false, 'ALLOW_LOCAL_WEBHOOKS')),
       enforceDns: parseBoolean(env.SSRF_ENFORCE_DNS, true, 'SSRF_ENFORCE_DNS'),
+      allowedTestHosts: !isProduction && env.SSRF_ALLOW_TEST_HOSTS
+        ? String(env.SSRF_ALLOW_TEST_HOSTS)
+            .split(',')
+            .map((h) => h.trim().toLowerCase())
+            .filter(Boolean)
+        : [],
     },
 
     // CORS configuration
@@ -792,6 +849,26 @@ export function loadConfig(env = process.env) {
         env.REDIS_COMMAND_TIMEOUT_MS,
         3000,
         'REDIS_COMMAND_TIMEOUT_MS'
+      ),
+      reconnectBaseDelayMs: parsePositiveSafeInt(
+        env.REDIS_RECONNECT_BASE_DELAY_MS,
+        150,
+        'REDIS_RECONNECT_BASE_DELAY_MS'
+      ),
+      reconnectMaxDelayMs: parsePositiveSafeInt(
+        env.REDIS_RECONNECT_MAX_DELAY_MS,
+        30000,
+        'REDIS_RECONNECT_MAX_DELAY_MS'
+      ),
+      circuitFailureThreshold: parsePositiveSafeInt(
+        env.REDIS_CIRCUIT_FAILURE_THRESHOLD,
+        5,
+        'REDIS_CIRCUIT_FAILURE_THRESHOLD'
+      ),
+      circuitCooldownMs: parsePositiveSafeInt(
+        env.REDIS_CIRCUIT_COOLDOWN_MS,
+        10000,
+        'REDIS_CIRCUIT_COOLDOWN_MS'
       ),
       cacheTtlSeconds: {
         endpoint: parsePositiveSafeInt(

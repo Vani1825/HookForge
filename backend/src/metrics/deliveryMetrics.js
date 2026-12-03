@@ -19,6 +19,11 @@ import {
   webhookDeliveriesTotal,
   webhookDeliveryAttemptsTotal,
   webhookDeliveryDurationSeconds,
+  dbAdvisoryLockWaitDurationSeconds,
+  queueReservationFailuresTotal,
+  redisReconnectionsTotal,
+  rateLimitRejectionsTotal,
+  dlqReplayDurationSeconds,
   normaliseStatusClass,
 } from '../metrics/prometheus.js';
 
@@ -64,4 +69,61 @@ export function recordDeliveryAttempt({ statusCode, outcome, latencyMs }) {
   }
 }
 
-export default { recordDeliveryOutcome, recordDeliveryAttempt };
+export function recordAdvisoryLockWait(scope, durationSeconds) {
+  try {
+    dbAdvisoryLockWaitDurationSeconds.observe(
+      { scope: scope || 'unknown' },
+      Math.max(0, durationSeconds ?? 0)
+    );
+  } catch {
+    // No-op if registry is uninitialized
+  }
+}
+
+export function recordQueueReservationFailure(scope, reason) {
+  try {
+    queueReservationFailuresTotal.inc({
+      scope: scope || 'unknown',
+      reason: reason || 'capacity_exceeded',
+    });
+  } catch {
+    // No-op if registry is uninitialized
+  }
+}
+
+export function recordRedisReconnection() {
+  try {
+    redisReconnectionsTotal.inc();
+  } catch {
+    // No-op if registry is uninitialized
+  }
+}
+
+export function recordRateLimitRejection(scope) {
+  try {
+    rateLimitRejectionsTotal.inc({ scope: scope || 'unknown' });
+  } catch {
+    // No-op if registry is uninitialized
+  }
+}
+
+export function recordDlqReplayDuration(durationSeconds, status = 'success') {
+  try {
+    dlqReplayDurationSeconds.observe(
+      { status: status || 'success' },
+      Math.max(0, durationSeconds ?? 0)
+    );
+  } catch {
+    // No-op if registry is uninitialized
+  }
+}
+
+export default {
+  recordDeliveryOutcome,
+  recordDeliveryAttempt,
+  recordAdvisoryLockWait,
+  recordQueueReservationFailure,
+  recordRedisReconnection,
+  recordRateLimitRejection,
+  recordDlqReplayDuration,
+};

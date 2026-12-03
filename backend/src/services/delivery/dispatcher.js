@@ -20,12 +20,15 @@ import config from '../../config/index.js';
 import clock from '../../utils/clock.js';
 import logger from '../../utils/logger.js';
 import { recordDeliveryOutcome, recordDeliveryAttempt } from '../../metrics/deliveryMetrics.js';
+import { runWithDeliveryAbortSignal } from './deliveryAbortContext.js';
 
 export const LEASE_DURATION_MS = config?.dispatcher?.leaseMarginMs ?? 30000;
 export const POLL_INTERVAL_MS = config?.dispatcher?.pollIntervalMs ?? 1000;
 export const LEASE_REAPER_INTERVAL_MS = config?.dispatcher?.reaperIntervalMs ?? 60000;
 export const WORKER_CONCURRENCY = config?.dispatcher?.workerConcurrency ?? 50;
 export const STALE_WORKER_THRESHOLD_MS = config?.dispatcher?.staleThresholdMs ?? 30000;
+export const DEFAULT_STOP_TIMEOUT_MS =
+  (config?.http?.connectTimeoutMs ?? 3000) + (config?.http?.readTimeoutMs ?? 10000) + 2000;
 
 let isRunning = false;
 let isPolling = false;
@@ -35,6 +38,7 @@ let pollTimer = null;
 let reaperTimer = null;
 let replenishTimer = null;
 let activeStopPromise = null;
+let shutdownAbortController = new AbortController();
 let lastHeartbeat = null;
 let startedAt = null;
 let successfulJobs = 0;
@@ -82,6 +86,7 @@ export function resetWorkerPool() {
   isShuttingDown = false;
   poolGeneration++;
   activeStopPromise = null;
+  shutdownAbortController = new AbortController();
   startedAt = null;
   lastHeartbeat = null;
   successfulJobs = 0;
@@ -205,8 +210,33 @@ export async function processDelivery(delivery, endpoint) {
       return;
     }
 
-    // Execute webhook delivery
-    const attempt = await attemptExecutor.execute(delivery, effectiveEndpoint);
+    // Execute webhook delivery with shutdown abort signal propagated via AsyncLocalStorage
+    const deliveryAbortSignal = shutdownAbortController?.signal || null;
+    const attempt = await runWithDeliveryAbortSignal(deliveryAbortSignal, () =>
+      attemptExecutor.execute(delivery, effectiveEndpoint)
+    );
+
+    if (
+      isShuttingDown &&
+      !attempt?.statusCode &&
+      (deliveryAbortSignal?.aborted || attempt?.error === 'Aborted during shutdown')
+    ) {
+      logger.warn('Delivery attempt aborted on worker shutdown; releasing lease safely', {
+        deliveryId: delivery.id,
+        endpointId: effectiveEndpoint.id,
+      });
+      await deliveryRepository.releaseLease(
+        delivery.id,
+        delivery.attemptCount === 0 ? deliveryState.PENDING : deliveryState.RETRYING,
+        new Date(now).toISOString(),
+        'Dispatcher shutting down',
+        {
+          requireInFlight: true,
+          expectedAttemptCount: delivery.attemptCount,
+        }
+      );
+      return;
+    }
 
     // Handle outcome
     const handledDelivery = await handleOutcome(
@@ -217,31 +247,35 @@ export async function processDelivery(delivery, endpoint) {
     );
     if (handledDelivery !== null) {
       outcomeRecorded = true;
-    }
-
-    totalProcessed++;
-    const outcomeStr = attempt?.outcome?.value || attempt?.outcome || 'unknown';
-    if (outcomeStr === 'SUCCESS') {
-      successfulJobs++;
-      // ── Prometheus: record successful delivery attempt ─────────────────────
-      recordDeliveryAttempt({
-        statusCode: attempt.statusCode,
-        outcome: 'SUCCESS',
-        latencyMs: attempt.latencyMs ?? 0,
-      });
-      recordDeliveryOutcome('SUCCESS');
-    } else {
-      failedJobs++;
-      // ── Prometheus: record failed / retrying delivery attempt ──────────────
-      recordDeliveryAttempt({
-        statusCode: attempt.statusCode,
-        outcome: outcomeStr,
-        latencyMs: attempt.latencyMs ?? 0,
-      });
-      // Only record terminal DEAD outcome (not mid-retry RETRY state)
-      if (outcomeStr === 'DEAD' || outcomeStr === 'ENDPOINT_GONE') {
-        recordDeliveryOutcome('DEAD');
+      totalProcessed++;
+      const outcomeStr = attempt?.outcome?.value || attempt?.outcome || 'unknown';
+      if (outcomeStr === 'SUCCESS') {
+        successfulJobs++;
+        // ── Prometheus: record successful delivery attempt ─────────────────────
+        recordDeliveryAttempt({
+          statusCode: attempt.statusCode,
+          outcome: 'SUCCESS',
+          latencyMs: attempt.latencyMs ?? 0,
+        });
+        recordDeliveryOutcome('SUCCESS');
+      } else {
+        failedJobs++;
+        // ── Prometheus: record failed / retrying delivery attempt ──────────────
+        recordDeliveryAttempt({
+          statusCode: attempt.statusCode,
+          outcome: outcomeStr,
+          latencyMs: attempt.latencyMs ?? 0,
+        });
+        // Only record terminal DEAD outcome (not mid-retry RETRY state)
+        if (outcomeStr === 'DEAD' || outcomeStr === 'ENDPOINT_GONE') {
+          recordDeliveryOutcome('DEAD');
+        }
       }
+    } else {
+      logger.warn('Skipping worker metrics after lease-fencing rejection', {
+        deliveryId: delivery.id,
+        endpointId: effectiveEndpoint.id,
+      });
     }
   } catch (error) {
     totalProcessed++;
@@ -347,7 +381,7 @@ function executeWorkerTask(delivery, endpoint) {
  * Continuous slot allocation: only claims enough deliveries to fill open slots.
  * @returns {Promise<Array<Promise<void>>>}
  */
-async function releaseClaimedDeliveriesOnShutdown(deliveries) {
+async function releaseClaimedDeliveriesOnShutdown(deliveries, reason = 'Dispatcher shutting down') {
   if (!deliveries || deliveries.length === 0 || typeof deliveryRepository.releaseLease !== 'function') {
     return;
   }
@@ -359,15 +393,16 @@ async function releaseClaimedDeliveriesOnShutdown(deliveries) {
           delivery.id,
           delivery.attemptCount === 0 ? deliveryState.PENDING : deliveryState.RETRYING,
           nowIso,
-          'Dispatcher shutting down',
+          reason,
           {
             requireInFlight: true,
             expectedAttemptCount: delivery.attemptCount,
           }
         )
         .catch((err) => {
-          logger.warn('Failed to release claimed delivery during shutdown', {
+          logger.warn('Failed to release claimed delivery', {
             deliveryId: delivery.id,
+            reason,
             error: err.message,
           });
         })
@@ -385,6 +420,9 @@ export async function poll() {
     logger.debug('Dispatcher is shutting down, skipping poll tick');
     return [];
   }
+
+  // Record active dispatcher heartbeat even when saturated or polling
+  lastHeartbeat = new Date().toISOString();
 
   if (isPolling) {
     logger.debug('Previous poll loop still active, skipping overlapping tick');
@@ -404,7 +442,6 @@ export async function poll() {
   const aborted = () => isShuttingDown || myGeneration !== poolGeneration;
 
   isPolling = true;
-  lastHeartbeat = new Date().toISOString();
   const roundPromises = [];
 
   const pollRun = (async () => {
@@ -452,9 +489,10 @@ export async function poll() {
           }
 
           if (activeWorkers.has(delivery.id)) {
-            logger.warn('Delivery already active in worker pool, skipping redundant claim', {
+            logger.warn('Delivery already active in worker pool, releasing redundant claim', {
               deliveryId: delivery.id,
             });
+            await releaseClaimedDeliveriesOnShutdown([delivery], 'Skipped duplicate active worker claim');
             continue;
           }
 
@@ -480,9 +518,10 @@ export async function poll() {
             }
 
             if (activeWorkers.has(delivery.id)) {
-              logger.warn('Delivery already active in worker pool, skipping redundant claim', {
+              logger.warn('Delivery already active in worker pool, releasing redundant claim', {
                 deliveryId: delivery.id,
               });
+              await releaseClaimedDeliveriesOnShutdown([delivery], 'Skipped duplicate active worker claim');
               continue;
             }
 
@@ -554,6 +593,7 @@ export function start() {
   isRunning = true;
   isShuttingDown = false;
   activeStopPromise = null;
+  shutdownAbortController = new AbortController();
   const startGeneration = ++poolGeneration;
   startedAt = Date.now();
   lastHeartbeat = new Date().toISOString();
@@ -634,15 +674,33 @@ export async function stop(options = {}) {
   }
 
   const stopGeneration = poolGeneration;
-  const timeoutMs = options?.timeoutMs ?? 5000;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+  const abortAfterMs =
+    options?.abortAfterMs ?? (timeoutMs >= 1000 ? timeoutMs - 500 : timeoutMs);
   let stopPromise = null;
   let settled = false;
+  let abortTimer = null;
+
+  if (timeoutMs <= 0) {
+    shutdownAbortController.abort(new Error('Dispatcher shutting down'));
+  }
 
   stopPromise = (async () => {
     let timedOut = false;
 
     try {
       if (timeoutMs > 0) {
+        if (activeWorkers.size > 0 || inFlightPolls.size > 0) {
+          abortTimer = setTimeout(() => {
+            if (stopGeneration === poolGeneration) {
+              shutdownAbortController.abort(new Error('Dispatcher shutting down'));
+            }
+          }, abortAfterMs);
+          if (abortTimer?.unref) {
+            abortTimer.unref();
+          }
+        }
+
         const deadline = Date.now() + timeoutMs;
 
         while (
@@ -692,6 +750,7 @@ export async function stop(options = {}) {
       }
 
       if (timedOut) {
+        shutdownAbortController.abort(new Error('Dispatcher drain timeout exceeded'));
         logger.warn('Dispatcher stop timed out before all tasks drained', {
           remainingWorkers: activeWorkers.size,
           inFlightPolls: inFlightPolls.size,
@@ -705,6 +764,10 @@ export async function stop(options = {}) {
         timedOut,
       };
     } finally {
+      if (abortTimer) {
+        clearTimeout(abortTimer);
+        abortTimer = null;
+      }
       settled = true;
       if (activeStopPromise === stopPromise) {
         activeStopPromise = null;

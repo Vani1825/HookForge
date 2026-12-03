@@ -18,6 +18,7 @@ import clock from '../../utils/clock.js';
 import config from '../../config/index.js';
 import { transaction } from '../../config/database.js';
 import crypto from 'crypto';
+import backpressureService from '../resilience/backpressureService.js';
 import { deliveryState } from '../../domain/deliveryState.js';
 import { IllegalStateTransitionError } from '../../domain/errors/illegalStateTransitionError.js';
 import logger from '../../utils/logger.js';
@@ -32,6 +33,7 @@ import {
 } from '../../utils/redaction.js';
 import { extractEventType } from '../../utils/eventType.js';
 import { buildDeliveryLogs } from './deliveryLogsBuilder.js';
+import { recordDlqReplayDuration } from '../../metrics/deliveryMetrics.js';
 
 /**
  * Get deliveries for an event (tenant-scoped).
@@ -82,6 +84,11 @@ export async function replayDelivery(deliveryId, tenantId) {
     throw new IllegalStateTransitionError(delivery.state.toString(), 'PENDING');
   }
 
+  // Enforce backpressure quotas before re-entering active queue
+  if (backpressureService.isEnabled()) {
+    await backpressureService.checkIngestCapacity(tenantId, null, { deliveryCount: 1 });
+  }
+
   // Transition DEAD -> PENDING
   const updated = await deliveryRepository.releaseLease(
     deliveryId,
@@ -89,6 +96,8 @@ export async function replayDelivery(deliveryId, tenantId) {
     new Date().toISOString(),
     null // Clear last error
   );
+
+  await backpressureService.recordEnqueued?.(tenantId, 1);
 
   logger.info('Delivery replayed', {
     deliveryId,
@@ -703,9 +712,12 @@ export async function cancelScheduledDelivery(deliveryId, tenantId) {
   return cancelled;
 }
 
+export const MAX_BULK_REPLAY_BATCH = 500;
+
 /**
- * Bulk replay multiple failed (DEAD) deliveries.
- * Reuses the existing single-delivery replay implementation for each delivery.
+ * Bulk replay multiple failed (DEAD) deliveries in a single bounded set-based transaction.
+ * Preserves tenant authorization, DEAD-only eligibility, duplicate prevention,
+ * attempt history, backpressure enforcement, and per-record outcomes.
  *
  * @param {Array<string>} deliveryIds - Array of delivery UUIDs
  * @param {string} tenantId - Tenant UUID for access control
@@ -720,97 +732,48 @@ export async function bulkReplayDeliveries(deliveryIds, tenantId) {
 
   // Deduplicate delivery IDs to prevent duplicate execution in the same request
   const uniqueIds = [...new Set(deliveryIds.filter(Boolean))];
-
-  const successful = [];
-  const ineligible = [];
-  const rejected = [];
-
-  for (const deliveryId of uniqueIds) {
-    try {
-      const delivery = await deliveryRepository.findByIdAndTenant(deliveryId, tenantId);
-
-      if (!delivery) {
-        rejected.push({
-          id: deliveryId,
-          deliveryId,
-          reason: 'Delivery not found or access denied',
-        });
-        continue;
-      }
-
-      const stateStr = delivery.state.toString();
-      if (stateStr !== 'DEAD') {
-        ineligible.push({
-          id: deliveryId,
-          deliveryId,
-          state: stateStr,
-          reason: `Delivery is in state ${stateStr}; only DEAD deliveries are eligible for replay`,
-        });
-        continue;
-      }
-
-      // Reuse single delivery replay implementation
-      const replayed = await replayDelivery(deliveryId, tenantId);
-      successful.push({
-        id: replayed.id,
-        deliveryId: replayed.id,
-        eventId: replayed.eventId,
-        endpointId: replayed.endpointId,
-        endpointUrl: replayed.endpointUrl || delivery.endpointUrl || null,
-        seq: replayed.seq,
-        state: replayed.state.toString(),
-        attemptCount: replayed.attemptCount,
-        nextAttemptAt: replayed.nextAttemptAt,
-      });
-    } catch (err) {
-      if (err instanceof IllegalStateTransitionError || err.name === 'IllegalStateTransitionError') {
-        ineligible.push({
-          id: deliveryId,
-          deliveryId,
-          reason: err.message,
-        });
-      } else if (err.statusCode === 404) {
-        rejected.push({
-          id: deliveryId,
-          deliveryId,
-          reason: 'Delivery not found or access denied',
-        });
-      } else {
-        logger.error('Bulk replay single delivery error', {
-          deliveryId,
-          error: err.message,
-        });
-        rejected.push({
-          id: deliveryId,
-          deliveryId,
-          reason: err.message,
-        });
-      }
-    }
+  if (uniqueIds.length > MAX_BULK_REPLAY_BATCH) {
+    const error = new Error(
+      `Cannot replay more than ${MAX_BULK_REPLAY_BATCH} deliveries in a single batch`
+    );
+    error.statusCode = 400;
+    throw error;
   }
 
-  logger.info('Bulk replay completed', {
-    tenantId,
-    total: uniqueIds.length,
-    successfulCount: successful.length,
-    ineligibleCount: ineligible.length,
-    rejectedCount: rejected.length,
-  });
+  const startNs = process.hrtime.bigint();
+  try {
+    const result = await deliveryRepository.bulkReplayBatch(uniqueIds, tenantId, {
+      onBeforeReplay: async (eligibleCount, client) => {
+        if (backpressureService.isEnabled()) {
+          await backpressureService.checkIngestCapacity(tenantId, client, {
+            deliveryCount: eligibleCount,
+          });
+        }
+      },
+      onAfterReplay: async (replayedCount, client) => {
+        if (replayedCount > 0) {
+          await backpressureService.recordEnqueued?.(tenantId, replayedCount, client);
+        }
+      },
+    });
 
-  return {
-    total: uniqueIds.length,
-    successful,
-    replayed: successful,
-    ineligible,
-    rejected,
-    summary: {
-      total: uniqueIds.length,
-      successfulCount: successful.length,
-      replayedCount: successful.length,
-      ineligibleCount: ineligible.length,
-      rejectedCount: rejected.length,
-    },
-  };
+    const durationSec = Number(process.hrtime.bigint() - startNs) / 1e9;
+    recordDlqReplayDuration(durationSec, 'success');
+
+    logger.info('Bulk replay completed', {
+      tenantId,
+      total: result.total,
+      successfulCount: result.summary.successfulCount,
+      ineligibleCount: result.summary.ineligibleCount,
+      rejectedCount: result.summary.rejectedCount,
+    });
+
+    return result;
+  } catch (err) {
+    const durationSec = Number(process.hrtime.bigint() - startNs) / 1e9;
+    recordDlqReplayDuration(durationSec, 'error');
+    throw err;
+  }
 }
 
 /**
@@ -855,6 +818,10 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
   const immediate = Boolean(options.immediate);
 
   if (!immediate) {
+    if (backpressureService.isEnabled()) {
+      await backpressureService.checkIngestCapacity(tenantId, null, { deliveryCount: 1 });
+    }
+
     // Requeue existing delivery as PENDING (resets attempt_count to 0 for a new retry cycle, preserves seq & past attempts)
     const updated = await deliveryRepository.releaseLease(
       deliveryId,
@@ -862,6 +829,8 @@ export async function resendDelivery(deliveryId, tenantId, options = {}) {
       new Date().toISOString(),
       null // Clear last error
     );
+
+    await backpressureService.recordEnqueued?.(tenantId, 1);
 
     logger.info('Delivery queued for resend', {
       deliveryId,

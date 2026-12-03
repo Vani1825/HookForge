@@ -23,9 +23,17 @@
  */
 
 import { Router } from 'express';
-import { register, updateWorkerGauges, updateQueueGauges, updateDependencyGauge, removeDependencyGauge, queueMetricsAvailable } from '../metrics/prometheus.js';
+import {
+  register,
+  updateWorkerGauges,
+  updateQueueGauges,
+  updateDependencyGauge,
+  removeDependencyGauge,
+  updateDbPoolGauges,
+  queueMetricsAvailable,
+} from '../metrics/prometheus.js';
 import metricsService from '../services/metrics/metricsService.js';
-import { query } from '../config/database.js';
+import { query, getPoolStats } from '../config/database.js';
 import config from '../config/index.js';
 import { isRedisHealthy } from '../config/redis.js';
 import { actuatorAuth } from '../middleware/actuatorAuth.js';
@@ -59,12 +67,19 @@ router.get('/prometheus', async (req, res) => {
       updateDependencyGauge('redis', false);
       logger.warn('Redis metrics health probe failed', { error: err.message });
     }
-    // ── Refresh worker-pool gauges from live dispatcher state ────────────────
+    // ── Refresh worker-pool & DB pool gauges from live state ─────────────────
     try {
       const workerHealth = metricsService.getWorkerHealth();
       updateWorkerGauges(workerHealth);
     } catch (err) {
       logger.debug('Failed to update worker gauges for Prometheus scrape', {
+        error: err.message,
+      });
+    }
+    try {
+      updateDbPoolGauges(getPoolStats());
+    } catch (err) {
+      logger.debug('Failed to update DB pool gauges for Prometheus scrape', {
         error: err.message,
       });
     }

@@ -69,6 +69,13 @@ export class RateLimitError extends ApiError {
   }
 }
 
+export class ServiceUnavailableError extends ApiError {
+  constructor(message = 'Service temporarily unavailable') {
+    super('service_unavailable', message, 503);
+    this.name = 'ServiceUnavailableError';
+  }
+}
+
 export class QueueCapacityExceededError extends ApiError {
   constructor(
     message = 'System is currently saturated with pending webhook deliveries; please retry later',

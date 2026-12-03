@@ -17,6 +17,7 @@ import {
   getCurrentlyProcessing,
   LEASE_REAPER_INTERVAL_MS,
 } from '../../../src/services/delivery/dispatcher.js';
+import { getActiveDeliveryAbortSignal } from '../../../src/services/delivery/deliveryAbortContext.js';
 import { createGracefulShutdown } from '../../../src/server.js';
 import deliveryRepository from '../../../src/repositories/jdbc/deliveryRepository.js';
 import * as endpointRepo from '../../../src/repositories/jdbc/endpointRepository.js';
@@ -200,6 +201,41 @@ describe('Graceful Shutdown Reliability', () => {
       // Subsequent poll must be ignored until explicitly restarted
       const directRes = await poll();
       expect(directRes).toEqual([]);
+    });
+
+    it('should propagate shutdown AbortSignal to active worker and cleanly release fenced lease without charging attempt', async () => {
+      attemptExecutor.execute.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            const signal = getActiveDeliveryAbortSignal();
+            signal.addEventListener(
+              'abort',
+              () => resolve({ statusCode: null, error: 'Aborted during shutdown', outcome: 'RETRY' }),
+              { once: true }
+            );
+          })
+      );
+      endpointRepo.findDueEndpoints.mockResolvedValue([
+        { id: 'ep-1', url: 'https://example.com', rateLimitRps: 10, circuitState: circuitState.CLOSED },
+      ]);
+      deliveryRepository.claimBatch.mockResolvedValue([
+        { id: 'del-abort', endpointId: 'ep-1', attemptCount: 0, state: deliveryState.IN_FLIGHT },
+      ]);
+
+      start();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(getCurrentlyProcessing()).toBe(1);
+
+      const res = await stop({ timeoutMs: 300, abortAfterMs: 30 });
+      expect(res).toEqual({ stopped: true, remainingWorkers: 0, timedOut: false });
+      expect(handleOutcome).not.toHaveBeenCalled();
+      expect(deliveryRepository.releaseLease).toHaveBeenCalledWith(
+        'del-abort',
+        deliveryState.PENDING,
+        expect.any(String),
+        'Dispatcher shutting down',
+        { requireInFlight: true, expectedAttemptCount: 0 }
+      );
     });
   });
 

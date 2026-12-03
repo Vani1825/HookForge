@@ -5,6 +5,8 @@
 import { query, transaction } from '../../config/database.js';
 import logger from '../../utils/logger.js';
 import { recordRevokedKeyUsage } from '../../services/security/securityAlertService.js';
+import { sharedApiKeyCache } from '../../services/tenant/tenantKeyCache.js';
+import { getRedisClient, isRedisCommandReady } from '../../config/redis.js';
 
 /**
  * Create a new API key record for a tenant.
@@ -112,44 +114,108 @@ export async function findActiveByKeyHash(keyHash) {
  * @returns {Promise<Object|null>}
  */
 export async function findByKeyHash(keyHash) {
-  const sql = `
-    SELECT ak.id, ak.tenant_id, ak.name, ak.key_prefix, ak.created_at,
-           ak.last_used_at, ak.revoked_at, t.name as tenant_name
-    FROM api_keys ak
-    JOIN tenants t ON ak.tenant_id = t.id
-    WHERE ak.key_hash = $1
-    LIMIT 1
-  `;
-  try {
-    const res = await query(sql, [keyHash]);
-    const row = res.rows[0];
-    if (!row) return null;
+  if (!keyHash) return null;
 
-    if (row.revoked_at) {
-      logger.warn('Authentication attempted with revoked API key', {
-        keyId: row.id,
+  const client = getRedisClient();
+  const useRedisCache = Boolean(client && isRedisCommandReady(client));
+
+  const fetchFromDb = async () => {
+    const sql = `
+      SELECT ak.id, ak.tenant_id, ak.name, ak.key_prefix, ak.created_at,
+             ak.last_used_at, ak.revoked_at, t.name as tenant_name
+      FROM api_keys ak
+      JOIN tenants t ON ak.tenant_id = t.id
+      WHERE ak.key_hash = $1
+      LIMIT 1
+    `;
+    try {
+      const res = await query(sql, [keyHash]);
+      const row = res.rows[0];
+      if (!row) return null;
+
+      if (row.revoked_at) {
+        logger.warn('Authentication attempted with revoked API key', {
+          keyId: row.id,
+          tenantId: row.tenant_id,
+          keyName: row.name,
+        });
+        recordRevokedKeyUsage(row.tenant_id, {
+          keyId: row.id,
+          keyName: row.name,
+        }).catch(() => {});
+        return {
+          revoked: true,
+          keyId: row.id,
+          tenantId: row.tenant_id,
+          keyName: row.name,
+        };
+      }
+
+      query('UPDATE api_keys SET last_used_at = NOW() WHERE id = $1', [row.id]).catch(() => {});
+      return {
+        id: row.id,
         tenantId: row.tenant_id,
-        keyName: row.name,
-      });
-      recordRevokedKeyUsage(row.tenant_id, {
-        keyId: row.id,
-        keyName: row.name,
-      }).catch(() => {});
+        name: row.name,
+        tenantName: row.tenant_name,
+        revoked: false,
+      };
+    } catch (err) {
+      logger.error('Failed to resolve api key status', { error: err.message });
+      throw err;
+    }
+  };
+
+  if (!useRedisCache) {
+    const res = await fetchFromDb();
+    if (res?.revoked) {
       return { revoked: true };
     }
-
-    query('UPDATE api_keys SET last_used_at = NOW() WHERE id = $1', [row.id]).catch(() => {});
-    return {
-      id: row.id,
-      tenantId: row.tenant_id,
-      name: row.name,
-      tenantName: row.tenant_name,
-      revoked: false,
-    };
-  } catch (err) {
-    logger.error('Failed to resolve api key status', { error: err.message });
-    throw err;
+    return res;
   }
+
+  let fromDb = false;
+  const resolved = await sharedApiKeyCache.getOrFetch(
+    keyHash,
+    async () => {
+      fromDb = true;
+      return await fetchFromDb();
+    },
+    { cacheValuePredicate: (val) => Boolean(val && (val.id || val.revoked)) }
+  );
+
+  if (!resolved) {
+    return null;
+  }
+
+  if (resolved.revoked) {
+    if (!fromDb && resolved.tenantId) {
+      logger.warn('Authentication attempted with cached revoked API key', {
+        keyId: resolved.keyId,
+        tenantId: resolved.tenantId,
+        keyName: resolved.keyName,
+      });
+      recordRevokedKeyUsage(resolved.tenantId, {
+        keyId: resolved.keyId,
+        keyName: resolved.keyName,
+      }).catch(() => {});
+    }
+    return { revoked: true };
+  }
+
+  if (!fromDb && resolved.id) {
+    // Debounce last_used_at writes across high-throughput cached hits (max 1 write/60s per key)
+    client
+      .set(`auth:apikey:used:${resolved.id}`, '1', 'EX', 60, 'NX')
+      .then((acquired) => {
+        if (acquired === 'OK') {
+          return query('UPDATE api_keys SET last_used_at = NOW() WHERE id = $1', [resolved.id]);
+        }
+        return null;
+      })
+      .catch(() => {});
+  }
+
+  return resolved;
 }
 
 /**
@@ -185,10 +251,22 @@ export async function revokeApiKey(keyId, tenantId) {
     UPDATE api_keys
     SET revoked_at = NOW()
     WHERE id = $1 AND tenant_id = $2 AND revoked_at IS NULL
+    RETURNING id, name, key_hash
   `;
   try {
     const res = await query(sql, [keyId, tenantId]);
-    return res.rowCount > 0;
+    if (res.rowCount > 0) {
+      const revokedRow = res.rows?.[0];
+      if (revokedRow?.key_hash) {
+        await sharedApiKeyCache.markRevoked(revokedRow.key_hash, {
+          keyId: revokedRow.id,
+          tenantId,
+          keyName: revokedRow.name,
+        });
+      }
+      return true;
+    }
+    return false;
   } catch (err) {
     logger.error('Failed to revoke api key', { error: err.message, keyId, tenantId });
     throw err;
@@ -207,9 +285,12 @@ export async function revokeApiKey(keyId, tenantId) {
  * @returns {Promise<Object>} The newly created API key record
  */
 export async function rotateApiKey({ keyId, tenantId, newKeyPrefix, newKeyHash, name = null }) {
-  return transaction(async (client) => {
+  let revokedKeyHash = null;
+  let revokedKeyMeta = null;
+
+  const rotated = await transaction(async (client) => {
     const existingResult = await client.query(
-      `SELECT id, tenant_id, name, revoked_at
+      `SELECT id, tenant_id, name, key_hash, revoked_at
        FROM api_keys
        WHERE id = $1 AND tenant_id = $2
        FOR UPDATE`,
@@ -222,6 +303,13 @@ export async function rotateApiKey({ keyId, tenantId, newKeyPrefix, newKeyHash, 
     if (existingKey.revoked_at) {
       throw new Error('Cannot rotate an already revoked API key');
     }
+
+    revokedKeyHash = existingKey.key_hash || null;
+    revokedKeyMeta = {
+      keyId: existingKey.id,
+      tenantId,
+      keyName: existingKey.name,
+    };
 
     const effectiveName = name || existingKey.name;
     await client.query(
@@ -242,6 +330,12 @@ export async function rotateApiKey({ keyId, tenantId, newKeyPrefix, newKeyHash, 
       previousKeyId: keyId,
     };
   });
+
+  if (revokedKeyHash) {
+    await sharedApiKeyCache.markRevoked(revokedKeyHash, revokedKeyMeta);
+  }
+
+  return rotated;
 }
 
 export default {

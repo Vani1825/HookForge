@@ -109,6 +109,23 @@ describe('LeaseReaper', () => {
       expect(deliveryRepository.recoverExpiredLeasesBatch).toHaveBeenCalledTimes(3);
     });
 
+    it('should drain multiple full batches up to maxIterations', async () => {
+      const testClock = clock.test(3000000);
+      deliveryRepository.recoverExpiredLeasesBatch
+        .mockResolvedValueOnce([
+          { id: 'd1', endpointId: 'ep-1', seq: 1, state: 'RETRYING', attemptCount: 1 },
+          { id: 'd2', endpointId: 'ep-1', seq: 2, state: 'RETRYING', attemptCount: 1 },
+        ])
+        .mockResolvedValueOnce([
+          { id: 'd3', endpointId: 'ep-1', seq: 3, state: 'RETRYING', attemptCount: 1 },
+        ]);
+
+      const recovered = await recoverExpiredLeases(testClock, { batchSize: 2, maxIterations: 5 });
+
+      expect(recovered).toBe(3);
+      expect(deliveryRepository.recoverExpiredLeasesBatch).toHaveBeenCalledTimes(2);
+    });
+
     it('should propagate database failure during batch recovery', async () => {
       deliveryRepository.recoverExpiredLeasesBatch.mockRejectedValue(new Error('DB failure during lease reaper'));
 

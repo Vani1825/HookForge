@@ -4,6 +4,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { buildPoolConfig } from '../src/config/database.js';
+import { loadConfig, parseServiceRole } from '../src/config/index.js';
+import { sortAndValidateMigrationFiles } from '../scripts/migrate.js';
 import { assertIsolatedTestDatabase, resolveTestDbEnv } from './setup/testDbEnv.js';
 
 describe('Database Pool Configuration (buildPoolConfig)', () => {
@@ -116,5 +118,66 @@ describe('Test Database Isolation Env (resolveTestDbEnv)', () => {
     await expect(
       assertIsolatedTestDatabase(vi.fn().mockResolvedValue({ rows: [{ db: 'webhooks_test' }] }))
     ).resolves.toBe('webhooks_test');
+  });
+});
+
+describe('Phase 9 Pool Timeouts, Service Role & Migration Guard', () => {
+  it('configures statement_timeout, query_timeout, and application_name in buildPoolConfig', () => {
+    const cfg = buildPoolConfig({
+      url: 'postgresql://appuser:strongpass@pg.internal:5432/hookforge',
+      poolMax: 20,
+      statementTimeoutMs: 12000,
+      queryTimeoutMs: 18000,
+      applicationName: 'hookforge-worker',
+      ssl: false,
+    });
+    expect(cfg.statement_timeout).toBe(12000);
+    expect(cfg.query_timeout).toBe(18000);
+    expect(cfg.application_name).toBe('hookforge-worker');
+  });
+
+  it('validates SERVICE_ROLE values strictly', () => {
+    expect(parseServiceRole(undefined)).toBe('all');
+    expect(parseServiceRole('api')).toBe('api');
+    expect(parseServiceRole('WORKER')).toBe('worker');
+    expect(() => parseServiceRole('scheduler')).toThrow('SERVICE_ROLE must be one of');
+  });
+
+  it('sorts V10+ migrations numerically after V9 while preserving legacy V9 pair and rejecting duplicate V10+', () => {
+    const sorted = sortAndValidateMigrationFiles([
+      'V10__indexes.sql',
+      'V2__encrypted.sql',
+      'V9__rbac.sql',
+      'V1__init.sql',
+      'V9__endpoint_rotation.sql',
+      'V11__future.sql',
+    ]);
+    expect(sorted).toEqual([
+      'V1__init.sql',
+      'V2__encrypted.sql',
+      'V9__endpoint_rotation.sql',
+      'V9__rbac.sql',
+      'V10__indexes.sql',
+      'V11__future.sql',
+    ]);
+
+    expect(() =>
+      sortAndValidateMigrationFiles(['V10__a.sql', 'V10__b.sql'])
+    ).toThrow('Duplicate migration version prefix V10 detected');
+  });
+
+  it('rejects SSRF_ALLOW_TEST_HOSTS in production mode', () => {
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://appuser:StrongProdPass99@pg.internal:5432/hookforge',
+        REDIS_ENABLED: 'true',
+        REDIS_HOST: 'redis.internal',
+        REDIS_PASSWORD: 'StrongRedisPass99',
+        WEBHOOK_SECRET_ENCRYPTION_KEY: 'xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A=',
+        ALLOWED_ORIGINS: 'https://app.hookforge.example',
+        SSRF_ALLOW_TEST_HOSTS: 'mock-receiver',
+      })
+    ).toThrow('SSRF_ALLOW_TEST_HOSTS must not be enabled in production');
   });
 });

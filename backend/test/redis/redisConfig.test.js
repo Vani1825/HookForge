@@ -24,16 +24,26 @@ describe('Redis Configuration & Lifecycle', () => {
   });
 
   describe('calculateRetryDelay', () => {
-    it('returns exponential backoff delay capped at 3000ms', () => {
-      expect(calculateRetryDelay(1)).toBe(150);
-      expect(calculateRetryDelay(5)).toBe(750);
-      expect(calculateRetryDelay(10)).toBe(1500);
-      expect(calculateRetryDelay(30)).toBeNull(); // Exceeds max retries
+    it('uses exponential backoff with jitter capped at reconnectMaxDelayMs', () => {
+      // With randomFn=1.0 -> full upper envelope of equal jitter (exact exponential cap)
+      expect(calculateRetryDelay(1, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(150);
+      expect(calculateRetryDelay(2, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(300);
+      expect(calculateRetryDelay(5, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(2400);
+      expect(calculateRetryDelay(10, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(30000);
+
+      // Equal jitter floor at 0.5x (clamped >= 50ms)
+      expect(calculateRetryDelay(5, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 0 })).toBe(1200);
     });
 
-    it('returns null when retry attempts exceed maximum threshold', () => {
-      expect(calculateRetryDelay(11)).toBeNull();
-      expect(calculateRetryDelay(100)).toBeNull();
+    it('keeps recovering during extended outages without stopping at 10 attempts, but stops on shutdown', () => {
+      const attempt11 = calculateRetryDelay(11, { baseDelayMs: 150, maxDelayMs: 30000 });
+      const attempt100 = calculateRetryDelay(100, { baseDelayMs: 150, maxDelayMs: 30000 });
+      expect(attempt11).toBeGreaterThanOrEqual(15000);
+      expect(attempt11).toBeLessThanOrEqual(30000);
+      expect(attempt100).toBeGreaterThanOrEqual(15000);
+      expect(attempt100).toBeLessThanOrEqual(30000);
+
+      expect(calculateRetryDelay(1, { closed: true })).toBeNull();
     });
   });
 

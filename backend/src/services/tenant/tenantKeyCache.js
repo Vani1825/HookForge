@@ -23,6 +23,8 @@
 
 import clock from '../../utils/clock.js';
 import config from '../../config/index.js';
+import { getRedisClient, isRedisCommandReady, sanitizeRedisErrorMessage } from '../../config/redis.js';
+import logger from '../../utils/logger.js';
 
 export class TenantKeyCache {
   /**
@@ -300,4 +302,175 @@ export class TenantKeyCache {
 }
 
 export const defaultTenantKeyCache = new TenantKeyCache();
+
+/**
+ * SharedAuthKeyCache - Redis-backed distributed API-key / tenant-key cache with
+ * in-process single-flight stampede protection and immediate revocation support.
+ *
+ * Uses per-replica single-flight coalescing so concurrent cold/expired requests
+ * issue at most 1 database query per replica, while storing positive & revoked-marker
+ * state in shared Redis so revocations and rotations apply across all replicas immediately.
+ */
+export class SharedAuthKeyCache {
+  constructor({ namespace = 'tenantkey', ttlMs = null, randomFn = Math.random } = {}) {
+    this.namespace = namespace;
+    this.ttlMsOverride = ttlMs;
+    this.randomFn = randomFn;
+    this.pendingLookups = new Map();
+    this.revokedVersions = new Map();
+  }
+
+  #getTtlMs() {
+    return this.ttlMsOverride ?? config?.authCache?.ttlMs ?? 60000;
+  }
+
+  #getKey(hash) {
+    return `auth:${this.namespace}:${hash}`;
+  }
+
+  #isEnabled() {
+    return config?.authCache?.enabled !== false;
+  }
+
+  #getReadyClient() {
+    const client = getRedisClient();
+    if (!client || !isRedisCommandReady(client)) {
+      return null;
+    }
+    return client;
+  }
+
+  #getJitteredTtlSeconds() {
+    const baseSec = Math.max(1, Math.round(this.#getTtlMs() / 1000));
+    const jitter = 0.9 + 0.2 * Math.min(1, Math.max(0, this.randomFn()));
+    return Math.max(1, Math.round(baseSec * jitter));
+  }
+
+  async getOrFetch(hash, fetchFn, { cacheValuePredicate, fallbackCache = null } = {}) {
+    if (!hash || typeof hash !== 'string' || !this.#isEnabled()) {
+      return await fetchFn();
+    }
+
+    const client = this.#getReadyClient();
+    if (!client) {
+      if (fallbackCache) {
+        return await fallbackCache.getOrFetch(hash, fetchFn);
+      }
+      return await fetchFn();
+    }
+
+    const redisKey = this.#getKey(hash);
+    try {
+      const raw = await client.get(redisKey);
+      if (raw !== null && raw !== undefined) {
+        return JSON.parse(raw);
+      }
+    } catch (err) {
+      logger.warn('SharedAuthKeyCache Redis read failed; bypassing to database', {
+        namespace: this.namespace,
+        error: sanitizeRedisErrorMessage(err?.message),
+      });
+      return await fetchFn();
+    }
+
+    let pending = this.pendingLookups.get(hash);
+    if (pending) {
+      return await pending;
+    }
+
+    const epochBeforeFetch = this.revokedVersions.get(hash) || 0;
+    pending = (async () => {
+      try {
+        const result = await fetchFn();
+        const shouldCache =
+          typeof cacheValuePredicate === 'function'
+            ? cacheValuePredicate(result)
+            : Boolean(result && (result.id || result.revoked));
+
+        const stillValid =
+          this.pendingLookups.get(hash) === pending &&
+          (this.revokedVersions.get(hash) || 0) === epochBeforeFetch;
+
+        if (stillValid && shouldCache) {
+          const ttlSec = this.#getJitteredTtlSeconds();
+          const liveClient = this.#getReadyClient();
+          if (liveClient) {
+            await liveClient
+              .set(redisKey, JSON.stringify(result), 'EX', ttlSec)
+              .catch((err) => {
+                logger.warn('SharedAuthKeyCache Redis write failed', {
+                  namespace: this.namespace,
+                  error: sanitizeRedisErrorMessage(err?.message),
+                });
+              });
+          }
+        }
+        return result;
+      } finally {
+        if (this.pendingLookups.get(hash) === pending) {
+          this.pendingLookups.delete(hash);
+        }
+      }
+    })();
+
+    this.pendingLookups.set(hash, pending);
+    return await pending;
+  }
+
+  async invalidate(hash, { fallbackCache = null } = {}) {
+    if (!hash || typeof hash !== 'string') return false;
+    this.revokedVersions.set(hash, (this.revokedVersions.get(hash) || 0) + 1);
+    this.pendingLookups.delete(hash);
+    if (fallbackCache) {
+      fallbackCache.invalidate(hash);
+    }
+
+    const client = this.#getReadyClient();
+    if (!client) return false;
+    try {
+      await client.del(this.#getKey(hash));
+      return true;
+    } catch (err) {
+      logger.warn('SharedAuthKeyCache Redis invalidation failed', {
+        namespace: this.namespace,
+        error: sanitizeRedisErrorMessage(err?.message),
+      });
+      return false;
+    }
+  }
+
+  async markRevoked(hash, metadata = {}, { fallbackCache = null } = {}) {
+    if (!hash || typeof hash !== 'string') return false;
+    this.revokedVersions.set(hash, (this.revokedVersions.get(hash) || 0) + 1);
+    this.pendingLookups.delete(hash);
+    if (fallbackCache) {
+      fallbackCache.invalidate(hash);
+    }
+
+    const client = this.#getReadyClient();
+    if (!client) return false;
+    try {
+      const marker = {
+        revoked: true,
+        ...(metadata.keyId ? { keyId: metadata.keyId } : {}),
+        ...(metadata.tenantId ? { tenantId: metadata.tenantId } : {}),
+        ...(metadata.keyName ? { keyName: metadata.keyName } : {}),
+      };
+      const ttlSec = this.#getJitteredTtlSeconds();
+      await client.set(this.#getKey(hash), JSON.stringify(marker), 'EX', ttlSec);
+      return true;
+    } catch (err) {
+      logger.warn('SharedAuthKeyCache failed to write revocation marker; falling back to DEL', {
+        namespace: this.namespace,
+        error: sanitizeRedisErrorMessage(err?.message),
+      });
+      await client.del(this.#getKey(hash)).catch(() => {});
+      return false;
+    }
+  }
+}
+
+export const sharedTenantKeyCache = new SharedAuthKeyCache({ namespace: 'tenantkey' });
+export const sharedApiKeyCache = new SharedAuthKeyCache({ namespace: 'apikey' });
+
 export default defaultTenantKeyCache;

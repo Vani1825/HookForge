@@ -9,6 +9,7 @@ import config from '../config/index.js';
 import logger from '../utils/logger.js';
 import { defaultRateLimitStore } from '../services/rateLimit/rateLimitStore.js';
 import { TENANT_ID_ATTRIBUTE } from './auth.js';
+import { recordRateLimitRejection } from '../metrics/deliveryMetrics.js';
 
 /**
  * Hash an account identifier (e.g. email) before using it as a rate-limit key
@@ -91,6 +92,7 @@ export function authRateLimiter({ store = defaultRateLimitStore, checkAccountBod
 
     const status = await store.get('auth_fail', clientIp, limit, windowMs);
     if (!status.allowed) {
+      recordRateLimitRejection('auth_fail');
       logger.warn('Rate limit exceeded: too many failed authentication attempts', {
         ip: clientIp,
         path: req.path,
@@ -120,6 +122,7 @@ export function authRateLimiter({ store = defaultRateLimitStore, checkAccountBod
         accountCfg.windowMs
       );
       if (!accountStatus.allowed) {
+        recordRateLimitRejection('auth_fail');
         logger.warn('Rate limit exceeded: too many failed attempts for target identifier', {
           ip: clientIp,
           path: req.path,
@@ -171,6 +174,7 @@ export function authEndpointRateLimiter({
 
     const ipResult = await store.consume(namespace, clientIp, effectiveLimit, effectiveWindowMs);
     if (!ipResult.allowed) {
+      recordRateLimitRejection('auth_endpoint');
       logger.warn('Rate limit exceeded on authentication endpoint', {
         ip: clientIp,
         namespace,
@@ -200,6 +204,7 @@ export function authEndpointRateLimiter({
         effectiveWindowMs
       );
       if (!emailResult.allowed) {
+        recordRateLimitRejection('auth_endpoint');
         logger.warn('Per-account rate limit exceeded on authentication endpoint', {
           ip: clientIp,
           namespace,
@@ -245,6 +250,7 @@ export function tenantRateLimiter({ store = defaultRateLimitStore } = {}) {
     const result = await store.consume('tenant', tenantId, limit, windowMs);
 
     if (!result.allowed) {
+      recordRateLimitRejection('tenant');
       logger.warn('Rate limit exceeded for tenant', {
         tenantId,
         path: req.path,
@@ -282,6 +288,7 @@ export function healthRateLimiter({ store = defaultRateLimitStore } = {}) {
     const result = await store.consume('health', clientIp, limit, windowMs);
 
     if (!result.allowed) {
+      recordRateLimitRejection('health');
       logger.warn('Rate limit exceeded for health endpoint', {
         ip: clientIp,
         path: req.path,

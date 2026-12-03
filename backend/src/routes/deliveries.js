@@ -158,6 +158,8 @@ async function handleSchedule(req, res, next) {
 /**
  * Shared bulk replay validators
  */
+export const MAX_BULK_REPLAY_BATCH = 500;
+
 const bulkReplayValidators = [
   body().custom((value, { req }) => {
     const ids = req.body?.deliveryIds || req.body?.delivery_ids || req.body?.ids;
@@ -169,6 +171,9 @@ const bulkReplayValidators = [
     }
     if (ids.length === 0) {
       throw new Error('deliveryIds must not be empty');
+    }
+    if (ids.length > MAX_BULK_REPLAY_BATCH) {
+      throw new Error(`Cannot replay more than ${MAX_BULK_REPLAY_BATCH} deliveries in a single batch`);
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     for (const id of ids) {

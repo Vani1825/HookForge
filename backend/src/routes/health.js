@@ -39,15 +39,34 @@ export function deriveOverallHealthStatus({ databaseStatus, workerStatus, redisS
   return 'up';
 }
 
+const DB_HEALTH_PROBE_TIMEOUT_MS = 2500;
+
+async function probeDatabaseWithTimeout() {
+  let timer = null;
+  try {
+    return await Promise.race([
+      pool.query('SELECT NOW()'),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`PostgreSQL health probe timed out after ${DB_HEALTH_PROBE_TIMEOUT_MS}ms`));
+        }, DB_HEALTH_PROBE_TIMEOUT_MS);
+        if (timer?.unref) timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * GET /health
  * Returns health status including database connectivity, Redis, and worker status
  */
 router.get('/', async (req, res) => {
   try {
-    // Check database connection and Redis status in parallel
+    // Check database connection (bounded fail-fast) and Redis status in parallel
     const [dbResult, redisCheck] = await Promise.all([
-      pool.query('SELECT NOW()'),
+      probeDatabaseWithTimeout(),
       isRedisHealthy().catch((err) => ({ status: 'down', error: err?.message })),
     ]);
 

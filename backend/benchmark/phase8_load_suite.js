@@ -48,7 +48,9 @@ const [
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPORT_PATH = path.join(__dirname, 'results', 'phase8_load_report.json');
+const REPORT_PATH = process.env.BENCHMARK_REPORT_PATH
+  ? path.resolve(process.env.BENCHMARK_REPORT_PATH)
+  : path.join(__dirname, 'results', 'phase8_load_report.json');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

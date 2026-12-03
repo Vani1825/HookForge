@@ -462,6 +462,24 @@ describe('Scheduling & Bulk Replay Routes', () => {
       expect(response.body.message).toContain('Invalid delivery ID in array');
     });
 
+    it('should reject bulk replay exceeding 500 delivery IDs in one batch (400)', async () => {
+      const oversizedIds = Array.from({ length: 501 }, (_, idx) => {
+        const suffix = String(idx).padStart(12, '0');
+        return `11111111-1111-1111-1111-${suffix}`;
+      });
+
+      const response = await request(app)
+        .post('/deliveries/bulk-replay')
+        .send({
+          deliveryIds: oversizedIds,
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('Validation Error');
+      expect(response.body.message).toContain('Cannot replay more than 500 deliveries');
+      expect(deliveryService.bulkReplayDeliveries).not.toHaveBeenCalled();
+    });
+
     it('should support snake_case delivery_ids payload', async () => {
       const id1 = '11111111-1111-1111-1111-111111111111';
 

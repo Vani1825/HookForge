@@ -844,7 +844,7 @@ describe('JdbcDeliveryRepository', () => {
       const dueEndpoints = await deliveryRepository.findDueEndpoints(10);
 
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('SELECT\n      e.*,\n      MIN(d.next_attempt_at) AS earliest_due'),
+        expect.stringContaining('PARTITION BY tenant_id'),
         [10]
       );
       expect(dueEndpoints).toHaveLength(1);
@@ -881,11 +881,15 @@ describe('JdbcDeliveryRepository', () => {
         [mockNow, 50, 8]
       );
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('FOR UPDATE SKIP LOCKED'),
+        expect.stringContaining('FOR UPDATE OF d SKIP LOCKED'),
         [mockNow, 50, 8]
       );
       expect(query).toHaveBeenCalledWith(
-        expect.stringContaining('CASE\n          WHEN d.attempt_count + 1 >= $3 THEN \'DEAD\'\n          ELSE \'RETRYING\'\n        END'),
+        expect.stringContaining('COALESCE(e.retry_max_attempts, $3) AS effective_max_attempts'),
+        [mockNow, 50, 8]
+      );
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining("WHEN d.attempt_count + 1 >= c.effective_max_attempts THEN 'DEAD'"),
         [mockNow, 50, 8]
       );
       expect(query).toHaveBeenCalledWith(
@@ -1133,6 +1137,113 @@ describe('JdbcDeliveryRepository', () => {
         expect.stringContaining('LIMIT $2 OFFSET $3'),
         ['tenant-1', 10, 10]
       );
+    });
+  });
+
+  describe('bulkReplayBatch', () => {
+    it('should lock tenant-owned deliveries deterministically, update only DEAD rows, and partition results', async () => {
+      const deadId = '11111111-1111-1111-1111-111111111111';
+      const succeededId = '22222222-2222-2222-2222-222222222222';
+      const missingId = '33333333-3333-3333-3333-333333333333';
+      const now = new Date();
+      const mockClient = {
+        query: vi.fn(),
+        release: vi.fn(),
+      };
+      getClient.mockResolvedValueOnce(mockClient);
+
+      mockClient.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: deadId,
+              event_id: 'ev-1',
+              endpoint_id: 'ep-1',
+              seq: 1,
+              state: 'DEAD',
+              endpoint_url: 'https://example.com/hook',
+            },
+            {
+              id: succeededId,
+              event_id: 'ev-2',
+              endpoint_id: 'ep-1',
+              seq: 2,
+              state: 'SUCCEEDED',
+              endpoint_url: 'https://example.com/hook',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: deadId,
+              event_id: 'ev-1',
+              endpoint_id: 'ep-1',
+              endpoint_url: 'https://example.com/hook',
+              seq: 1,
+              state: 'PENDING',
+              attempt_count: 0,
+              next_attempt_at: now,
+              lease_until: null,
+              last_error: null,
+              created_at: now,
+              updated_at: now,
+            },
+          ],
+        })
+        .mockResolvedValueOnce({}); // COMMIT
+
+      const onBeforeReplay = vi.fn().mockResolvedValue();
+      const onAfterReplay = vi.fn().mockResolvedValue();
+
+      const res = await deliveryRepository.bulkReplayBatch(
+        [deadId, succeededId, missingId, deadId],
+        'tenant-1',
+        { onBeforeReplay, onAfterReplay }
+      );
+
+      expect(res.total).toBe(3);
+      expect(res.successful).toHaveLength(1);
+      expect(res.successful[0].id).toBe(deadId);
+      expect(res.successful[0].attemptCount).toBe(0);
+      expect(res.ineligible).toHaveLength(1);
+      expect(res.ineligible[0].id).toBe(succeededId);
+      expect(res.rejected).toHaveLength(1);
+      expect(res.rejected[0].id).toBe(missingId);
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('ORDER BY d.id ASC\n      FOR UPDATE OF d'),
+        [[deadId, succeededId, missingId], 'tenant-1']
+      );
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining("AND d.state = 'DEAD'"),
+        ['tenant-1', [deadId]]
+      );
+      expect(onBeforeReplay).toHaveBeenCalledWith(1, mockClient);
+      expect(onAfterReplay).toHaveBeenCalledWith(1, mockClient);
+      expect(mockClient.query).toHaveBeenLastCalledWith('COMMIT');
+      expect(mockClient.release).toHaveBeenCalledWith(false);
+    });
+
+    it('should roll back transaction if onBeforeReplay capacity check rejects', async () => {
+      const deadId = '11111111-1111-1111-1111-111111111111';
+      const mockClient = {
+        query: vi.fn().mockResolvedValue({ rows: [{ id: deadId, state: 'DEAD' }] }),
+        release: vi.fn(),
+      };
+      getClient.mockResolvedValueOnce(mockClient);
+
+      await expect(
+        deliveryRepository.bulkReplayBatch([deadId], 'tenant-1', {
+          onBeforeReplay: async () => {
+            throw new Error('Quota exceeded');
+          },
+        })
+      ).rejects.toThrow('Quota exceeded');
+
+      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalledWith(false);
     });
   });
 });

@@ -1147,6 +1147,31 @@ describe('HttpWebhookSender SSRF & Connection Pinning', () => {
       expect(result.error).toBe('Simulated stream error');
       expect(socketDestroyed).toBe(true);
     });
+
+    it('aborts in-flight HTTP request and closes socket when AbortSignal fires', async () => {
+      const { port } = await startServer((_req, _res) => {
+        // Deliberately hang without replying
+      });
+
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new Error('Shutdown abort')), 40);
+
+      const result = await send(
+        `http://slow-endpoint.example:${port}/webhook`,
+        '{"ping":1}',
+        {},
+        5000,
+        {
+          allowLocal: true,
+          dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+          signal: controller.signal,
+        }
+      );
+
+      expect(result.statusCode).toBeNull();
+      expect(result.error).toBe('Aborted during shutdown');
+      expect(result.latencyMs).toBeLessThan(1000);
+    });
   });
 
   describe('URL Sanitization for Logging', () => {

@@ -65,6 +65,15 @@ describe('Prometheus metric registration', () => {
       'hookforge_queue_oldest_pending_age_seconds',
       'hookforge_queue_metrics_available',
       'hookforge_dependency_up',
+      'hookforge_worker_utilization_ratio',
+      'hookforge_db_pool_total',
+      'hookforge_db_pool_idle',
+      'hookforge_db_pool_waiting',
+      'hookforge_db_advisory_lock_wait_duration_seconds',
+      'hookforge_queue_reservation_failures_total',
+      'hookforge_redis_reconnections_total',
+      'hookforge_rate_limit_rejections_total',
+      'hookforge_dlq_replay_duration_seconds',
     ];
 
     for (const metric of expectedMetrics) {
@@ -261,6 +270,52 @@ describe('Worker and queue gauge updates', () => {
     expect((await workerCurrentlyProcessing.get()).values[0].value).toBe(5);
     expect((await workerAvailableSlots.get()).values[0].value).toBe(45);
     expect((await workerUptimeSeconds.get()).values[0].value).toBe(300);
+    expect((await prometheusModule.workerUtilizationRatio.get()).values[0].value).toBe(1);
+  });
+
+  it('updateDbPoolGauges and Step 3 operational helpers record low-cardinality metrics safely', async () => {
+    const {
+      updateDbPoolGauges,
+      dbPoolTotal,
+      dbPoolIdle,
+      dbPoolWaiting,
+      queueReservationFailuresTotal,
+      rateLimitRejectionsTotal,
+      redisReconnectionsTotal,
+      dlqReplayDurationSeconds,
+      dbAdvisoryLockWaitDurationSeconds,
+      register,
+    } = prometheusModule;
+    const {
+      recordAdvisoryLockWait,
+      recordQueueReservationFailure,
+      recordRedisReconnection,
+      recordRateLimitRejection,
+      recordDlqReplayDuration,
+    } = deliveryMetricsModule;
+
+    updateDbPoolGauges({ totalCount: 10, idleCount: 7, waitingCount: 1 });
+    expect((await dbPoolTotal.get()).values[0].value).toBe(10);
+    expect((await dbPoolIdle.get()).values[0].value).toBe(7);
+    expect((await dbPoolWaiting.get()).values[0].value).toBe(1);
+
+    recordAdvisoryLockWait('hf_bp_tenant', 0.004);
+    recordQueueReservationFailure('tenant', 'capacity_exceeded');
+    recordRedisReconnection();
+    recordRateLimitRejection('endpoint');
+    recordDlqReplayDuration(0.125, 'success');
+
+    const metricsOut = await register.metrics();
+    expect(metricsOut).toContain('hookforge_db_advisory_lock_wait_duration_seconds_count{scope="hf_bp_tenant"} 1');
+    expect(metricsOut).toContain('hookforge_queue_reservation_failures_total{scope="tenant",reason="capacity_exceeded"} 1');
+    expect(metricsOut).toContain('hookforge_redis_reconnections_total 1');
+    expect(metricsOut).toContain('hookforge_rate_limit_rejections_total{scope="endpoint"} 1');
+    expect(metricsOut).toContain('hookforge_dlq_replay_duration_seconds_count{status="success"} 1');
+    expect((await queueReservationFailuresTotal.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await rateLimitRejectionsTotal.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await redisReconnectionsTotal.get()).values[0].value).toBeGreaterThanOrEqual(1);
+    expect((await dlqReplayDurationSeconds.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await dbAdvisoryLockWaitDurationSeconds.get()).values.length).toBeGreaterThanOrEqual(1);
   });
 
   it('updateWorkerGauges sets status to 0.5 for stale worker', async () => {
