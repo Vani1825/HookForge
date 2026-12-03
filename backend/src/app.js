@@ -12,6 +12,8 @@ import { apiKeyAuth } from './middleware/auth.js';
 import { optionalSessionAuth } from './middleware/sessionAuth.js';
 import { corsMiddleware } from './middleware/cors.js';
 import { csrfProtection } from './middleware/csrfProtection.js';
+import { securityHeaders } from './middleware/securityHeaders.js';
+import { requestIdMiddleware } from './utils/requestContext.js';
 import {
   authRateLimiter,
   tenantRateLimiter,
@@ -33,6 +35,9 @@ const app = express();
 
 // Trust proxy (safe proxy resolution; default is false unless TRUST_PROXY is configured)
 app.set('trust proxy', config.trustProxy);
+
+app.use(securityHeaders);
+app.use(requestIdMiddleware);
 
 // ── Prometheus HTTP instrumentation (applied before all other middleware) ───
 // Records hookforge_http_requests_total and hookforge_http_request_duration_seconds.

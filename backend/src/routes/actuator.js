@@ -23,8 +23,11 @@
  */
 
 import { Router } from 'express';
-import { register, updateWorkerGauges, updateQueueGauges } from '../metrics/prometheus.js';
+import { register, updateWorkerGauges, updateQueueGauges, updateDependencyGauge, removeDependencyGauge, queueMetricsAvailable } from '../metrics/prometheus.js';
 import metricsService from '../services/metrics/metricsService.js';
+import { query } from '../config/database.js';
+import config from '../config/index.js';
+import { isRedisHealthy } from '../config/redis.js';
 import { actuatorAuth } from '../middleware/actuatorAuth.js';
 import logger from '../utils/logger.js';
 
@@ -38,6 +41,24 @@ router.use(actuatorAuth());
  */
 router.get('/prometheus', async (req, res) => {
   try {
+    try {
+      await query('SELECT 1');
+      updateDependencyGauge('postgres', true);
+    } catch (err) {
+      updateDependencyGauge('postgres', false);
+      logger.warn('PostgreSQL metrics health probe failed', { error: err.message });
+    }
+    try {
+      if (!config.redis.enabled) {
+        removeDependencyGauge('redis');
+      } else {
+        const redisHealth = await isRedisHealthy();
+        updateDependencyGauge('redis', redisHealth.status === 'up');
+      }
+    } catch (err) {
+      updateDependencyGauge('redis', false);
+      logger.warn('Redis metrics health probe failed', { error: err.message });
+    }
     // ── Refresh worker-pool gauges from live dispatcher state ────────────────
     try {
       const workerHealth = metricsService.getWorkerHealth();
@@ -53,6 +74,9 @@ router.get('/prometheus', async (req, res) => {
       const queueMetrics = await metricsService.getQueueMetrics(null).catch(() => null);
       if (queueMetrics) {
         updateQueueGauges(queueMetrics);
+        queueMetricsAvailable.set(1);
+      } else {
+        queueMetricsAvailable.set(0);
       }
     } catch (err) {
       logger.debug('Failed to update queue gauges for Prometheus scrape', {

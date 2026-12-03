@@ -171,14 +171,16 @@ export async function apiKeyAuth(req, res, next) {
   const apiKeyHash = hashApiKey(apiKey);
 
   try {
-    let tenant = await tenantRepository.findByApiKeyHash(apiKeyHash);
-
-    if (!tenant) {
-      const activeKey = await apiKeyRepository.findActiveByKeyHash(apiKeyHash).catch(() => null);
-      if (activeKey) {
-        tenant = { id: activeKey.tenantId, name: activeKey.tenantName };
-      }
+    // Managed keys must be checked before the legacy tenant-key fallback so a
+    // revoked key cannot remain valid through its historical tenant hash.
+    const managedKey = await apiKeyRepository.findByKeyHash(apiKeyHash);
+    if (managedKey?.revoked) {
+      return await setAuthHeaderAndRespond401('Invalid API key');
     }
+
+    const tenant = managedKey
+      ? { id: managedKey.tenantId, name: managedKey.tenantName }
+      : await tenantRepository.findByApiKeyHash(apiKeyHash);
 
     if (!tenant) {
       logger.warn('Invalid API key - tenant not found', {

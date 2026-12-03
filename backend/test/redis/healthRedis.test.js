@@ -72,7 +72,7 @@ describe('Health Check Redis & Dependency Observability', () => {
     expect(res.body.checks.redis.status).toBe('disabled');
   });
 
-  it('returns degraded status when configured redis is down while database and worker remain up', async () => {
+  it('returns 503 and down status when configured redis is unavailable', async () => {
     pool.query.mockResolvedValue({ rows: [{ now: new Date() }] });
     vi.spyOn(redisModule, 'isRedisHealthy').mockResolvedValue({
       status: 'down',
@@ -80,14 +80,14 @@ describe('Health Check Redis & Dependency Observability', () => {
     });
 
     const res = await request(app).get('/health');
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('degraded');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('down');
     expect(res.body.checks.database.status).toBe('up');
     expect(res.body.checks.redis.status).toBe('down');
     expect(res.body.checks.redis.error).toContain('ECONNREFUSED');
   });
 
-  it('returns degraded status when worker dispatcher is stopped', async () => {
+  it('returns 503 when worker dispatcher is stopped', async () => {
     pool.query.mockResolvedValue({ rows: [{ now: new Date() }] });
     vi.spyOn(redisModule, 'isRedisHealthy').mockResolvedValue({
       status: 'up',
@@ -107,8 +107,8 @@ describe('Health Check Redis & Dependency Observability', () => {
     });
 
     const res = await request(app).get('/health');
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('degraded');
+    expect(res.status).toBe(503);
+    expect(res.body.status).toBe('down');
     expect(res.body.checks.database.status).toBe('up');
     expect(res.body.checks.worker.status).toBe('down');
     expect(res.body.checks.worker.isRunning).toBe(false);
@@ -133,7 +133,7 @@ describe('Health Check Redis & Dependency Observability', () => {
     });
 
     const res = await request(app).get('/health');
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(503);
     expect(res.body.status).toBe('degraded');
     expect(res.body.checks.worker.status).toBe('degraded');
     expect(res.body.checks.worker.isStale).toBe(true);
@@ -173,9 +173,9 @@ describe('Health Check Redis & Dependency Observability', () => {
   it('deriveOverallHealthStatus handles all dependency combinations consistently', () => {
     expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'up', redisStatus: 'up' })).toBe('up');
     expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'up', redisStatus: 'disabled' })).toBe('up');
-    expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'up', redisStatus: 'down' })).toBe('degraded');
+    expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'up', redisStatus: 'down' })).toBe('down');
     expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'degraded', redisStatus: 'up' })).toBe('degraded');
-    expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'down', redisStatus: 'disabled' })).toBe('degraded');
+    expect(deriveOverallHealthStatus({ databaseStatus: 'up', workerStatus: 'down', redisStatus: 'disabled' })).toBe('down');
     expect(deriveOverallHealthStatus({ databaseStatus: 'down', workerStatus: 'up', redisStatus: 'up' })).toBe('down');
   });
 });

@@ -83,7 +83,7 @@ describe('Auth Routes (SaaS)', () => {
   };
 
   describe('POST /auth/register', () => {
-    it('should register a customer and return 201 with session and key', async () => {
+    it('should register a customer, set a session cookie, and return the initial API key once', async () => {
       mockService.register.mockResolvedValue({
         user: mockUser,
         currentWorkspace: mockWorkspace,
@@ -104,9 +104,11 @@ describe('Auth Routes (SaaS)', () => {
       expect(res.status).toBe(201);
       expect(res.body.user.email).toBe('test@example.com');
       expect(res.body.currentWorkspace.name).toBe('Test Workspace');
-      expect(res.body.sessionToken).toBe('sess_token_123');
+      expect(res.body).not.toHaveProperty('sessionToken');
       expect(res.body.apiKey).toBe('whkey_secret123');
       expect(res.headers['set-cookie']).toBeDefined();
+      expect(res.headers['set-cookie'][0]).toContain('HttpOnly');
+      expect(res.headers['set-cookie'][0]).toContain('SameSite=Lax');
     });
 
     it('should reject registration with invalid email', async () => {
@@ -172,12 +174,12 @@ describe('Auth Routes (SaaS)', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.user.email).toBe('test@example.com');
-      expect(res.body.sessionToken).toBe('sess_token_v1');
+      expect(res.body).not.toHaveProperty('sessionToken');
     });
   });
 
   describe('POST /auth/login', () => {
-    it('should authenticate user and return 200 with session', async () => {
+    it('should authenticate user with an HttpOnly session cookie without returning the token', async () => {
       mockService.login.mockResolvedValue({
         user: mockUser,
         currentWorkspace: mockWorkspace,
@@ -194,8 +196,10 @@ describe('Auth Routes (SaaS)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.user.email).toBe('test@example.com');
-      expect(res.body.sessionToken).toBe('sess_login_456');
+      expect(res.body).not.toHaveProperty('sessionToken');
       expect(res.headers['set-cookie']).toBeDefined();
+      expect(res.headers['set-cookie'][0]).toContain('HttpOnly');
+      expect(res.headers['set-cookie'][0]).toContain('SameSite=Lax');
     });
 
     it('should return 400 when email or password is missing', async () => {

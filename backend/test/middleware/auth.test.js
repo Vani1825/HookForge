@@ -14,6 +14,12 @@ vi.mock('../../src/repositories/jdbc/tenantRepository.js', () => ({
   },
 }));
 
+vi.mock('../../src/repositories/jdbc/apiKeyRepository.js', () => ({
+  default: {
+    findByKeyHash: vi.fn().mockResolvedValue(null),
+  },
+}));
+
 // Mock the logger
 vi.mock('../../src/utils/logger.js', () => ({
   default: {
@@ -36,6 +42,8 @@ describe('ApiKeyAuthFilter', () => {
       headers: {},
       ip: '127.0.0.1',
     };
+    const apiKeyRepository = await import('../../src/repositories/jdbc/apiKeyRepository.js');
+    apiKeyRepository.default.findByKeyHash.mockResolvedValue(null);
     res = {
       status: vi.fn().mockReturnThis(),
       json: vi.fn().mockReturnThis(),
@@ -268,6 +276,37 @@ describe('ApiKeyAuthFilter', () => {
       expect(tenantRepository.default.findByApiKeyHash).not.toHaveBeenCalled();
       expect(next).toHaveBeenCalled();
     });
+  });
+
+  it('rejects a revoked managed key without falling back to its legacy tenant key', async () => {
+    const tenantRepository = await import('../../src/repositories/jdbc/tenantRepository.js');
+    const apiKeyRepository = await import('../../src/repositories/jdbc/apiKeyRepository.js');
+    apiKeyRepository.default.findByKeyHash.mockResolvedValue({ revoked: true });
+    req.headers.authorization = 'Bearer formerly-valid-key';
+
+    await apiKeyAuth(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(tenantRepository.default.findByApiKeyHash).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('authenticates an active managed key before checking the legacy tenant key', async () => {
+    const tenantRepository = await import('../../src/repositories/jdbc/tenantRepository.js');
+    const apiKeyRepository = await import('../../src/repositories/jdbc/apiKeyRepository.js');
+    apiKeyRepository.default.findByKeyHash.mockResolvedValue({
+      id: 'key-1',
+      tenantId: 'tenant-managed',
+      tenantName: 'Managed workspace',
+      revoked: false,
+    });
+    req.headers.authorization = 'Bearer valid-managed-key';
+
+    await apiKeyAuth(req, res, next);
+
+    expect(req.tenantId).toBe('tenant-managed');
+    expect(tenantRepository.default.findByApiKeyHash).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalled();
   });
 
   describe('invalid API key', () => {

@@ -18,8 +18,8 @@ describe('Health Endpoint', () => {
 
     const response = await request(app).get('/health');
 
-    expect(response.status).toBe(200);
-    expect(['up', 'degraded']).toContain(response.body.status);
+    expect(response.status).toBe(response.body.status === 'up' ? 200 : 503);
+    expect(['up', 'degraded', 'down']).toContain(response.body.status);
     expect(response.body.timestamp).toBeDefined();
     expect(response.body.checks).toBeDefined();
     expect(response.body.checks.database).toBeDefined();

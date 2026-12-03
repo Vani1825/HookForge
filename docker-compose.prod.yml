@@ -30,14 +30,41 @@ services:
       SSRF_ENFORCE_DNS: "true"
       TRUST_PROXY: ${TRUST_PROXY:-false}
       ACTUATOR_ALLOW_PUBLIC: "false"
-    command:
-      - sh
-      - -c
-      - node scripts/migrate.js && exec node src/server.js
+    command: ["node", "src/server.js"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     mem_limit: 512m
     pids_limit: 256
+
+  migrate:
+    build: ./backend
+    profiles: ["operations"]
+    command: ["node", "scripts/migrate.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${POSTGRES_USER:-webhooks}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DATABASE_NAME: ${POSTGRES_DB:-webhooks}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+      WEBHOOK_SECRET_ENCRYPTION_KEY: ${WEBHOOK_SECRET_ENCRYPTION_KEY:?WEBHOOK_SECRET_ENCRYPTION_KEY is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data_internal
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
 
   prometheus:
     mem_limit: 512m

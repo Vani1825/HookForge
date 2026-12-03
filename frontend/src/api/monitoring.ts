@@ -7,7 +7,20 @@ import { deriveOverallHealthStatus } from '../utils/healthStatus'
  * Normalizes live health data into a complete RedisMonitoringOverview.
  */
 export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
-  const health = await apiClient.get<HealthResponse>('/health', { timeoutMs: 3500 })
+  let health: HealthResponse
+  try {
+    health = await apiClient.get<HealthResponse>('/health', { timeoutMs: 3500 })
+  } catch (error) {
+    // Readiness returns 503 when a critical dependency is down. Its JSON body
+    // still contains the real dependency checks and must remain visible.
+    const apiError = error && typeof error === 'object'
+      ? error as { status?: unknown; details?: unknown }
+      : null
+    if (apiError?.status !== 503 || !apiError.details || typeof apiError.details !== 'object') {
+      throw error
+    }
+    health = apiError.details as HealthResponse
+  }
 
   const redisCheck = health.checks?.redis || {
     status: 'disabled',

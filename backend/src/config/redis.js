@@ -166,9 +166,13 @@ export async function initRedis() {
     logger.info('Redis initialization verified', { ping: pong });
     return true;
   } catch (error) {
-    logger.warn('Redis initialization failed; falling back to in-memory mode', {
+    logger.warn('Redis initialization failed', {
       error: sanitizeRedisErrorMessage(error?.message),
     });
+    if (config.nodeEnv === 'production') {
+      throw new Error('Redis is required but unavailable in production');
+    }
+    logger.warn('Continuing without Redis in non-production mode');
     return false;
   }
 }

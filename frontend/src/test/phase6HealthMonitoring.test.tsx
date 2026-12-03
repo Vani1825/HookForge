@@ -220,6 +220,21 @@ describe('Phase 6 Group 2 (Task 6.5): Health Status Semantics & Monitoring Align
     expect(overview.rateLimiting.allowedRequests).toBeNull()
   })
 
+  it('preserves dependency details from the 503 readiness response', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      status: 'down',
+      timestamp: '2026-12-02T08:00:00.000Z',
+      checks: { database: { status: 'down' }, worker: { status: 'down' }, redis: { status: 'down' } },
+    }), { status: 503, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+
+    const overview = await monitoringApi.getRedisMonitoring()
+    expect(overview.health.status).toBe('down')
+    expect(overview.systemStatus).toBe('down')
+    expect(overview.cache.telemetryAvailable).toBe(false)
+    expect(overview.cache.hits).toBeNull()
+    expect(overview.rateLimiting.telemetryAvailable).toBe(false)
+  })
+
   it('renders WorkerHealthCard identically for /metrics/workers and /health status values', () => {
     const { rerender } = render(
       <WorkerHealthCard

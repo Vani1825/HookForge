@@ -3,7 +3,7 @@ import { Drawer } from './ui/Drawer'
 import { Button } from './ui/Button'
 import { CircuitBadge } from './CircuitBadge'
 import { formatDateTime, formatDuration, copyToClipboard } from '../utils/formatters'
-import type { Endpoint } from '../types'
+import type { Endpoint, EndpointSecretRotationResult } from '../types'
 import {
   ExternalLink,
   Copy,
@@ -25,6 +25,8 @@ interface EndpointDetailDrawerProps {
   onEdit: (endpoint: Endpoint) => void
   onTest: (endpoint: Endpoint) => void
   onToggle: (endpoint: Endpoint) => void
+  onRotateSecret?: (endpoint: Endpoint) => Promise<EndpointSecretRotationResult>
+  canRotateSecret?: boolean
 }
 
 export const EndpointDetailDrawer: React.FC<EndpointDetailDrawerProps> = ({
@@ -34,9 +36,14 @@ export const EndpointDetailDrawer: React.FC<EndpointDetailDrawerProps> = ({
   onEdit,
   onTest,
   onToggle,
+  onRotateSecret,
+  canRotateSecret = false,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
+  const [rotation, setRotation] = useState<EndpointSecretRotationResult | null>(null)
+  const [rotationError, setRotationError] = useState<string | null>(null)
+  const [rotating, setRotating] = useState(false)
 
   if (!endpoint) return null
 
@@ -53,6 +60,27 @@ export const EndpointDetailDrawer: React.FC<EndpointDetailDrawerProps> = ({
     if (ok) {
       setCopiedId(true)
       setTimeout(() => setCopiedId(false), 2000)
+    }
+  }
+
+  const handleRotateSecret = async () => {
+    if (!onRotateSecret) return
+    setRotating(true)
+    setRotationError(null)
+    setRotation(null)
+    try {
+      setRotation(await onRotateSecret(endpoint))
+    } catch {
+      setRotationError('Secret rotation failed. No secret was returned; try again or check service status.')
+    } finally {
+      setRotating(false)
+    }
+  }
+
+  const handleCopySecret = async () => {
+    if (!rotation) return
+    if (!await copyToClipboard(rotation.secret)) {
+      setRotationError('Clipboard access failed. Copy the visible secret manually.')
     }
   }
 
@@ -90,7 +118,11 @@ export const EndpointDetailDrawer: React.FC<EndpointDetailDrawerProps> = ({
   return (
     <Drawer
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => {
+        setRotation(null)
+        setRotationError(null)
+        onClose()
+      }}
       title="Endpoint Details"
       subtitle={endpoint.description || 'Webhook destination details and retry policy configuration'}
       width="lg"
@@ -175,6 +207,41 @@ export const EndpointDetailDrawer: React.FC<EndpointDetailDrawerProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Signing Secret Rotation */}
+        <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <h3 className="text-sm font-semibold text-slate-900">Signing secret</h3>
+          <p className="text-xs text-slate-700">
+            Stored secrets are never displayed. Rotating creates a new secret and starts the configured previous-secret grace period.
+          </p>
+          {endpoint.previousSecretExpiresAt && (
+            <p className="text-xs text-slate-700">
+              Previous secret expires: {formatDateTime(endpoint.previousSecretExpiresAt)}
+            </p>
+          )}
+          {canRotateSecret && onRotateSecret ? (
+            <Button size="sm" variant="outline" isLoading={rotating} onClick={handleRotateSecret}>
+              Rotate secret
+            </Button>
+          ) : (
+            <p className="text-xs text-slate-500">Secret rotation is available in live mode.</p>
+          )}
+          {rotationError && <p role="alert" className="text-xs text-red-700">{rotationError}</p>}
+          {rotation && (
+            <div className="space-y-2" role="status">
+              <p className="text-xs font-semibold text-amber-900">
+                Copy this new secret now. It will not be shown again.
+              </p>
+              <code className="block break-all rounded bg-white p-2 text-xs">{rotation.secret}</code>
+              <Button size="sm" variant="outline" onClick={handleCopySecret}>Copy secret</Button>
+              <p className="text-xs text-slate-700">
+                Previous secret expires: {rotation.previousSecretExpiresAt
+                  ? formatDateTime(rotation.previousSecretExpiresAt)
+                  : 'immediately'}
+              </p>
+            </div>
+          )}
+        </section>
 
         {/* Custom Retry Policy Section */}
         <div className="space-y-3">

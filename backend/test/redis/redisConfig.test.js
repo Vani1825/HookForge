@@ -155,9 +155,11 @@ describe('Redis Configuration & Lifecycle', () => {
       }
     });
 
-    it('gracefully returns false on connection error without crashing', async () => {
+    it('gracefully returns false on connection error outside production', async () => {
       const originalEnabled = config.redis.enabled;
+      const originalNodeEnv = config.nodeEnv;
       config.redis.enabled = true;
+      config.nodeEnv = 'development';
       try {
         const mockClient = {
           status: 'wait',
@@ -172,6 +174,27 @@ describe('Redis Configuration & Lifecycle', () => {
         expect(result).toBe(false);
       } finally {
         config.redis.enabled = originalEnabled;
+        config.nodeEnv = originalNodeEnv;
+      }
+    });
+
+    it('fails startup when configured Redis is unavailable in production', async () => {
+      const originalEnabled = config.redis.enabled;
+      const originalNodeEnv = config.nodeEnv;
+      config.redis.enabled = true;
+      config.nodeEnv = 'production';
+      setRedisClientForTesting({
+        status: 'wait',
+        connect: vi.fn().mockRejectedValue(new Error('Connection timed out')),
+        ping: vi.fn(),
+        disconnect: vi.fn(),
+      });
+
+      try {
+        await expect(initRedis()).rejects.toThrow('Redis is required but unavailable in production');
+      } finally {
+        config.redis.enabled = originalEnabled;
+        config.nodeEnv = originalNodeEnv;
       }
     });
   });

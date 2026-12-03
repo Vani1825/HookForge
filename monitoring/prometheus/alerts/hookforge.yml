@@ -1,0 +1,66 @@
+groups:
+  - name: hookforge-platform
+    rules:
+      - alert: HookForgeScrapeUnavailable
+        expr: up{job="hookforge"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: HookForge metrics endpoint is unavailable
+
+      - alert: HookForgePostgresUnavailable
+        expr: hookforge_dependency_up{dependency="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: HookForge cannot reach PostgreSQL
+
+      - alert: HookForgeRedisUnavailable
+        expr: hookforge_dependency_up{dependency="redis"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: HookForge cannot reach configured Redis
+
+      - alert: HookForgeWorkersUnavailable
+        expr: hookforge_worker_pool_status == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: HookForge delivery worker pool is stopped
+
+      - alert: HookForgeQueueBacklogGrowing
+        expr: delta(hookforge_queue_backlog[10m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: HookForge delivery backlog is growing
+
+      - alert: HookForgeDeadLetterGrowth
+        expr: delta(hookforge_queue_dead_letter[15m]) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: HookForge dead-letter queue is growing
+
+      - alert: HookForgeDeliveryFailuresSpiking
+        expr: sum(rate(hookforge_webhook_deliveries_total{outcome="DEAD"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: HookForge terminal delivery failures are elevated
+
+      - alert: HookForgeQueueMetricsUnavailable
+        expr: hookforge_queue_metrics_available == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: HookForge could not refresh queue metrics from PostgreSQL

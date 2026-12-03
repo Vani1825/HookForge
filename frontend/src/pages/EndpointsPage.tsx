@@ -29,6 +29,7 @@ import { ConfirmationDialog } from '../components/ui/ConfirmationDialog'
 import { EndpointTestModal } from '../components/EndpointTestModal'
 import { useApp } from '../context/AppContext'
 import { formatErrorMessage } from '../api/client'
+import * as endpointsApi from '../api/endpoints'
 import { formatDateTime, truncateId, formatDuration } from '../utils/formatters'
 import type { Endpoint } from '../types'
 
@@ -600,6 +601,14 @@ export const EndpointsPage: React.FC = () => {
           if (selectedEndpoint && selectedEndpoint.id === ep.id) {
             setSelectedEndpoint((prev) => (prev ? { ...prev, active: !prev.active } : null))
           }
+        }}
+        canRotateSecret={mode === 'live'}
+        onRotateSecret={async (ep) => {
+          const result = await endpointsApi.rotateEndpointSecret(ep.id)
+          const rotated = { ...ep, secretRotatedAt: result.secretRotatedAt, previousSecretExpiresAt: result.previousSecretExpiresAt }
+          setEndpoints((prev) => prev.map((item) => item.id === ep.id ? rotated : item))
+          setSelectedEndpoint(rotated)
+          return result
         }}
       />
 

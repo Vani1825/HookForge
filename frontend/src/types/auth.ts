@@ -78,7 +78,6 @@ export interface AuthSession {
   user: User
   currentWorkspace: Workspace
   workspaces: Workspace[]
-  sessionToken?: string
   apiKey?: string
 }
 

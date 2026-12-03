@@ -6,6 +6,7 @@
 import { createRequire } from 'module';
 import pino from 'pino';
 import config from '../config/index.js';
+import { requestContext } from './requestContext.js';
 
 const require = createRequire(import.meta.url);
 const logLevel = config.nodeEnv === 'production' ? 'info' : 'debug';
@@ -31,6 +32,7 @@ function resolvePrettyTransport() {
 }
 
 const logger = pino({
+  mixin: () => requestContext.getStore() || {},
   level: logLevel,
   hooks: {
     logMethod(inputArgs, method) {

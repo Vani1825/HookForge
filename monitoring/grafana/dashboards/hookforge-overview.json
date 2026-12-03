@@ -794,6 +794,26 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "hookforge-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "min": 0, "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 12, "x": 0, "y": 76 },
+      "id": 55,
+      "options": { "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "title": "Dependency Availability (Redis absent when disabled)",
+      "type": "bargauge",
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "hookforge-prometheus" }, "expr": "hookforge_dependency_up", "legendFormat": "{{dependency}}", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "hookforge-prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "min": 0, "max": 1, "mappings": [{ "options": { "0": { "text": "Unavailable", "color": "red" }, "1": { "text": "Fresh", "color": "green" } }, "type": "value" }] }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 76 },
+      "id": 56,
+      "options": { "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "title": "Queue Snapshot Availability",
+      "type": "bargauge",
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "hookforge-prometheus" }, "expr": "hookforge_queue_metrics_available", "legendFormat": "Queue metrics", "refId": "A" }]
     }
   ],
   "refresh": "10s",

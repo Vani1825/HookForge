@@ -82,7 +82,6 @@ router.post(
         currentWorkspace: result.currentWorkspace,
         workspaces: result.workspaces,
         apiKey: result.apiKey,
-        sessionToken: result.sessionToken,
       });
     } catch (err) {
       next(err);
@@ -127,7 +126,6 @@ router.post(
         user: result.user,
         currentWorkspace: result.currentWorkspace,
         workspaces: result.workspaces,
-        sessionToken: result.sessionToken,
       });
     } catch (err) {
       if (err?.statusCode === 401 || err?.name === 'UnauthorizedError') {

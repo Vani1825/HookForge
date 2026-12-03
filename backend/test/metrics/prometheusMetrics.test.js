@@ -63,6 +63,8 @@ describe('Prometheus metric registration', () => {
       'hookforge_queue_processing_rate_per_second',
       'hookforge_queue_average_waiting_time_seconds',
       'hookforge_queue_oldest_pending_age_seconds',
+      'hookforge_queue_metrics_available',
+      'hookforge_dependency_up',
     ];
 
     for (const metric of expectedMetrics) {
@@ -217,6 +219,17 @@ describe('Delivery metrics recording', () => {
 
 // ─── 4. Worker & Queue Gauge Updates ─────────────────────────────────────────
 describe('Worker and queue gauge updates', () => {
+  it('records static dependency state and permits disabled Redis to be absent', async () => {
+    const { updateDependencyGauge, removeDependencyGauge, dependencyUp } = prometheusModule;
+    updateDependencyGauge('postgres', false);
+    updateDependencyGauge('redis', true);
+    expect((await dependencyUp.get()).values).toEqual(expect.arrayContaining([
+      expect.objectContaining({ labels: { dependency: 'postgres' }, value: 0 }),
+      expect.objectContaining({ labels: { dependency: 'redis' }, value: 1 }),
+    ]));
+    removeDependencyGauge('redis');
+    expect((await dependencyUp.get()).values.some((value) => value.labels.dependency === 'redis')).toBe(false);
+  });
   it('updateWorkerGauges sets all worker gauges correctly', async () => {
     const {
       updateWorkerGauges,
@@ -394,6 +407,7 @@ describe('GET /metrics/prometheus endpoint security', () => {
     vi.mock('../../src/repositories/jdbc/apiKeyRepository.js', () => ({
       default: {
         findActiveByKeyHash: vi.fn(),
+        findByKeyHash: vi.fn(),
       },
     }));
     vi.mock('../../src/services/rateLimit/rateLimitStore.js', () => ({
@@ -410,6 +424,7 @@ describe('GET /metrics/prometheus endpoint security', () => {
     tenantRepo.findByApiKeyHash.mockResolvedValue(null);
     tenantRepo.findFirst.mockResolvedValue(null);
     apiKeyRepo.findActiveByKeyHash.mockResolvedValue(null);
+    apiKeyRepo.findByKeyHash.mockResolvedValue(null);
     defaultRateLimitStore.get.mockResolvedValue({ allowed: true });
     defaultRateLimitStore.consume.mockResolvedValue({ allowed: true });
 
@@ -450,6 +465,14 @@ describe('Monitoring configuration files', () => {
     const content = fs.readFileSync(prometheusConfig, 'utf8');
     expect(content).toContain('hookforge');
     expect(content).toContain('/actuator/prometheus');
+  });
+
+  it('loads operational alert rules', () => {
+    const content = fs.readFileSync(path.join(MONITORING_DIR, 'prometheus', 'prometheus.yml'), 'utf8');
+    expect(content).toContain('alerts/*.yml');
+    const rules = fs.readFileSync(path.join(MONITORING_DIR, 'prometheus', 'alerts', 'hookforge.yml'), 'utf8');
+    expect(rules).toContain('HookForgePostgresUnavailable');
+    expect(rules).toContain('HookForgeDeadLetterGrowth');
   });
 
   it('monitoring/grafana/provisioning/datasources/prometheus.yml should exist', () => {

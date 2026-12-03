@@ -8,6 +8,7 @@ import pool from '../config/database.js';
 import logger from '../utils/logger.js';
 import { getWorkerStatus } from '../services/delivery/dispatcher.js';
 import { isRedisHealthy } from '../config/redis.js';
+import { sanitizeErrorMessage } from '../utils/redaction.js';
 
 const router = Router();
 
@@ -15,25 +16,24 @@ const router = Router();
  * Derive overall platform health status from individual dependency checks.
  *
  * Semantics:
- * - Primary database is critical: any non-'up' state means overall 'down' (HTTP 503).
+ * - Primary database and configured Redis are critical dependencies (HTTP 503 on failure).
  * - Intentionally disabled optional components (e.g. redis === 'disabled') stay 'up'.
- * - Configured optional failures (redis === 'down') or degraded/stopped delivery
- *   worker telemetry result in 'degraded' (HTTP 200).
+ * - A degraded/stopped delivery worker is not ready to serve production traffic.
  */
 export function deriveOverallHealthStatus({ databaseStatus, workerStatus, redisStatus }) {
   if (databaseStatus !== 'up') {
     return 'down';
   }
   if (
+    redisStatus === 'down' ||
     workerStatus === 'down' ||
-    workerStatus === 'degraded' ||
     workerStatus === 'unavailable' ||
     workerStatus === 'stopped' ||
     workerStatus === 'unhealthy'
   ) {
-    return 'degraded';
+    return 'down';
   }
-  if (redisStatus === 'down') {
+  if (workerStatus === 'degraded' || workerStatus === 'stale') {
     return 'degraded';
   }
   return 'up';
@@ -109,7 +109,7 @@ router.get('/', async (req, res) => {
       redisStatus: redisCheck?.status,
     });
 
-    return res.json({
+    return res.status(overallStatus === 'up' ? 200 : 503).json({
       status: overallStatus,
       timestamp: new Date().toISOString(),
       checks: {
@@ -137,7 +137,9 @@ router.get('/', async (req, res) => {
       },
     });
   } catch (error) {
-    logger.error('Health check failed', { error: error.message });
+    logger.error('Health check failed', {
+      error: sanitizeErrorMessage(error.message) || 'Health check failed',
+    });
     const redisCheck = await isRedisHealthy().catch(() => ({ status: 'down' }));
     return res.status(503).json({
       status: 'down',
@@ -145,12 +147,12 @@ router.get('/', async (req, res) => {
       checks: {
         database: {
           status: 'down',
-          error: error.message,
+          error: 'Primary database check failed',
         },
         worker: {
           status: 'down',
           isRunning: false,
-          error: error.message,
+          error: 'Primary database check failed',
           activeWorkers: 0,
           currentlyProcessing: 0,
           lastHeartbeat: null,

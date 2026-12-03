@@ -11,6 +11,8 @@ import { RateLimitStore, MemoryRateLimitStore } from './rateLimitStore.js';
 import { getRedisClient } from '../../config/redis.js';
 import clock from '../../utils/clock.js';
 import logger from '../../utils/logger.js';
+import config from '../../config/index.js';
+import { sanitizeRedisErrorMessage } from '../../config/redis.js';
 
 const CONSUME_LUA_SCRIPT = `
 local key = KEYS[1]
@@ -93,6 +95,16 @@ export class RedisRateLimitStore extends RateLimitStore {
     return `${this.prefix}${type}:${key}`;
   }
 
+  #useLocalFallback(error) {
+    if (config.nodeEnv === 'production' && config.redis?.enabled) {
+      logger.error('Distributed rate limiting unavailable in production', {
+        error: sanitizeRedisErrorMessage(error?.message || 'Redis client unavailable'),
+      });
+      throw new Error('Distributed rate limiting is temporarily unavailable');
+    }
+    return true;
+  }
+
   /**
    * Consume a permit atomically via Redis Lua script.
    * Falls back to in-memory store if Redis is unavailable.
@@ -100,6 +112,7 @@ export class RedisRateLimitStore extends RateLimitStore {
   async consume(type, key, limit, windowMs) {
     const client = this.#getClient();
     if (!client) {
+      this.#useLocalFallback();
       return this.fallbackStore.consume(type, key, limit, windowMs);
     }
 
@@ -112,6 +125,7 @@ export class RedisRateLimitStore extends RateLimitStore {
         result = await client.eval(CONSUME_LUA_SCRIPT, 1, redisKey, now, windowMs, limit);
       } else {
         // Fallback if client doesn't support eval
+        this.#useLocalFallback(new Error('Redis client does not support atomic scripts'));
         return this.fallbackStore.consume(type, key, limit, windowMs);
       }
 
@@ -127,10 +141,11 @@ export class RedisRateLimitStore extends RateLimitStore {
         retryAfterSeconds: Math.max(1, Math.ceil(Number(resetMs) / 1000)),
       };
     } catch (err) {
+      this.#useLocalFallback(err);
       logger.warn('Redis rate limit consume failed; falling back to in-memory store', {
         type,
         key,
-        error: err?.message,
+        error: sanitizeRedisErrorMessage(err?.message),
       });
       return this.fallbackStore.consume(type, key, limit, windowMs);
     }
@@ -142,6 +157,7 @@ export class RedisRateLimitStore extends RateLimitStore {
   async get(type, key, limit, windowMs) {
     const client = this.#getClient();
     if (!client) {
+      this.#useLocalFallback();
       return this.fallbackStore.get(type, key, limit, windowMs);
     }
 
@@ -153,6 +169,7 @@ export class RedisRateLimitStore extends RateLimitStore {
       if (typeof client.eval === 'function') {
         result = await client.eval(GET_LUA_SCRIPT, 1, redisKey, now, windowMs, limit);
       } else {
+        this.#useLocalFallback(new Error('Redis client does not support atomic scripts'));
         return this.fallbackStore.get(type, key, limit, windowMs);
       }
 
@@ -168,10 +185,11 @@ export class RedisRateLimitStore extends RateLimitStore {
         retryAfterSeconds: Math.max(1, Math.ceil(Number(resetMs) / 1000)),
       };
     } catch (err) {
+      this.#useLocalFallback(err);
       logger.warn('Redis rate limit get failed; falling back to in-memory store', {
         type,
         key,
-        error: err?.message,
+        error: sanitizeRedisErrorMessage(err?.message),
       });
       return this.fallbackStore.get(type, key, limit, windowMs);
     }

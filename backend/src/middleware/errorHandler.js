@@ -5,6 +5,7 @@
 
 import logger from '../utils/logger.js';
 import config from '../config/index.js';
+import { sanitizeErrorMessage } from '../utils/redaction.js';
 
 /**
  * Custom error classes
@@ -87,8 +88,7 @@ export class QueueCapacityExceededError extends ApiError {
 export function errorHandler(err, req, res, next) {
   // Log the error
   logger.error('Request error', {
-    error: err.message,
-    stack: err.stack,
+    error: sanitizeErrorMessage(err.message) || 'Request failed',
     path: req.path,
     method: req.method,
   });

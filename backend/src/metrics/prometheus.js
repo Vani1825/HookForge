@@ -195,6 +195,19 @@ export const queueOldestPendingAgeSeconds = new Gauge({
   registers: [register],
 });
 
+export const queueMetricsAvailable = new Gauge({
+  name: 'hookforge_queue_metrics_available',
+  help: '1 when a fresh PostgreSQL queue metrics snapshot was obtained, otherwise 0',
+  registers: [register],
+});
+
+export const dependencyUp = new Gauge({
+  name: 'hookforge_dependency_up',
+  help: 'Dependency availability (1=up, 0=down); disabled dependencies have no sample',
+  labelNames: ['dependency'],
+  registers: [register],
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
@@ -262,6 +275,14 @@ export function updateQueueGauges(qm) {
   // averageWaitingTimeMs → seconds
   queueAverageWaitingTimeSeconds.set((qm.averageWaitingTimeMs ?? 0) / 1000);
   queueOldestPendingAgeSeconds.set(qm.oldestPendingAgeSeconds ?? 0);
+}
+
+export function updateDependencyGauge(name, isUp) {
+  dependencyUp.set({ dependency: name }, isUp ? 1 : 0);
+}
+
+export function removeDependencyGauge(name) {
+  dependencyUp.remove({ dependency: name });
 }
 
 /**

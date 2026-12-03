@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import crypto from 'crypto';
 import { initDevTenant } from '../scripts/seed.js';
 
@@ -8,6 +8,7 @@ describe('Development Tenant Initialization (seed.js)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
 
     mockClient = {
       query: vi.fn(),
@@ -18,6 +19,10 @@ describe('Development Tenant Initialization (seed.js)', () => {
       connect: vi.fn().mockResolvedValue(mockClient),
       end: vi.fn().mockResolvedValue(),
     };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('should refuse to run in production mode', async () => {
@@ -52,6 +57,7 @@ describe('Development Tenant Initialization (seed.js)', () => {
       pool: mockPool,
       skipEnvCheck: true,
       tenantName: 'Default Dev Tenant',
+      silent: true,
     });
 
     expect(result.created).toBe(true);

@@ -33,6 +33,7 @@ const {
     findFirst: vi.fn(),
   },
   mockApiKeyRepo: {
+    findByKeyHash: vi.fn(),
     findActiveByKeyHash: vi.fn(),
     listByTenantId: vi.fn(),
     createApiKey: vi.fn(),
@@ -176,6 +177,7 @@ describe('Phase 1 Backend Security Regression Suite', () => {
     mockTenantRepo.findByApiKeyHash.mockResolvedValue(null);
     mockTenantRepo.findFirst.mockResolvedValue({ id: tenantA, name: 'Default Tenant' });
     mockApiKeyRepo.findActiveByKeyHash.mockResolvedValue(null);
+    mockApiKeyRepo.findByKeyHash.mockResolvedValue(null);
     mockUserRepo.findByEmail.mockResolvedValue(null);
     mockMembershipRepo.findWorkspacesByUserId.mockResolvedValue([]);
     mockSessionRepo.findActiveSession.mockResolvedValue(null);
