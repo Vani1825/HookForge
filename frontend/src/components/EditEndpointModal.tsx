@@ -1,14 +1,14 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { Modal } from './ui/Modal'
 import { Input } from './ui/Input'
 import { Button } from './ui/Button'
+import { RetryPolicyConfigForm } from './RetryPolicyConfigForm'
 import {
-  RetryPolicyConfigForm,
   DEFAULT_RETRY_FORM_DATA,
   validateRetryPolicyForm,
   type RetryPolicyFormData,
   type RetryPolicyFormErrors,
-} from './RetryPolicyConfigForm'
+} from '../utils/retryPolicy'
 import { useApp } from '../context/AppContext'
 import { Settings, AlertCircle, Save } from 'lucide-react'
 import type { Endpoint } from '../types'
@@ -30,7 +30,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
 
   const [url, setUrl] = useState('')
   const [rateLimitRps, setRateLimitRps] = useState('10')
-  const [description, setDescription] = useState('')
   const [retryData, setRetryData] = useState<RetryPolicyFormData>(DEFAULT_RETRY_FORM_DATA)
   const [retryErrors, setRetryErrors] = useState<RetryPolicyFormErrors>({})
   const [urlError, setUrlError] = useState<string | null>(null)
@@ -38,55 +37,59 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
   const [apiError, setApiError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
 
-  // Populate state when endpoint changes or modal opens
-  useEffect(() => {
-    if (endpoint) {
-      setUrl(endpoint.url || '')
-      setRateLimitRps(String(endpoint.rate_limit_rps || 10))
-      setDescription(endpoint.description || '')
+  const [prevSync, setPrevSync] = useState<{ isOpen: boolean; endpoint: Endpoint | null }>({
+    isOpen: false,
+    endpoint: null,
+  })
 
-      const strategy = (endpoint.retryStrategy ||
-        endpoint.retry_strategy ||
-        endpoint.retryPolicy?.strategy ||
-        'EXPONENTIAL') as 'EXPONENTIAL' | 'FIXED'
+  if (endpoint && (prevSync.endpoint !== endpoint || (isOpen && !prevSync.isOpen))) {
+    setPrevSync({ isOpen, endpoint })
+    setUrl(endpoint.url || '')
+    setRateLimitRps(String(endpoint.rate_limit_rps || 10))
 
-      const maxAttempts =
-        endpoint.retryMaxAttempts ??
-        endpoint.retry_max_attempts ??
-        endpoint.retryPolicy?.maxAttempts ??
-        8
+    const strategy = (endpoint.retryStrategy ||
+      endpoint.retry_strategy ||
+      endpoint.retryPolicy?.strategy ||
+      'EXPONENTIAL') as 'EXPONENTIAL' | 'FIXED'
 
-      const baseDelayMs =
-        endpoint.retryBaseDelayMs ??
-        endpoint.retry_base_delay_ms ??
-        endpoint.retryPolicy?.baseDelayMs ??
-        5000
+    const maxAttempts =
+      endpoint.retryMaxAttempts ??
+      endpoint.retry_max_attempts ??
+      endpoint.retryPolicy?.maxAttempts ??
+      8
 
-      const maxDelayMs =
-        endpoint.retryMaxDelayMs ??
-        endpoint.retry_max_delay_ms ??
-        endpoint.retryPolicy?.maxDelayMs ??
-        3600000
+    const baseDelayMs =
+      endpoint.retryBaseDelayMs ??
+      endpoint.retry_base_delay_ms ??
+      endpoint.retryPolicy?.baseDelayMs ??
+      5000
 
-      const backoffMultiplier =
-        endpoint.retryBackoffMultiplier ??
-        endpoint.retry_backoff_multiplier ??
-        endpoint.retryPolicy?.backoffMultiplier ??
-        2.0
+    const maxDelayMs =
+      endpoint.retryMaxDelayMs ??
+      endpoint.retry_max_delay_ms ??
+      endpoint.retryPolicy?.maxDelayMs ??
+      3600000
 
-      setRetryData({
-        retryStrategy: strategy,
-        retryMaxAttempts: String(maxAttempts),
-        retryBaseDelayMs: String(baseDelayMs),
-        retryMaxDelayMs: String(maxDelayMs),
-        retryBackoffMultiplier: String(backoffMultiplier),
-      })
-      setRetryErrors({})
-      setUrlError(null)
-      setRateLimitError(null)
-      setApiError(null)
-    }
-  }, [endpoint, isOpen])
+    const backoffMultiplier =
+      endpoint.retryBackoffMultiplier ??
+      endpoint.retry_backoff_multiplier ??
+      endpoint.retryPolicy?.backoffMultiplier ??
+      2.0
+
+    setRetryData({
+      retryStrategy: strategy,
+      retryMaxAttempts: String(maxAttempts),
+      retryBaseDelayMs: String(baseDelayMs),
+      retryMaxDelayMs: String(maxDelayMs),
+      retryBackoffMultiplier: String(backoffMultiplier),
+    })
+    setRetryErrors({})
+    setUrlError(null)
+    setRateLimitError(null)
+    setApiError(null)
+  } else if (!isOpen && prevSync.isOpen) {
+    setPrevSync({ isOpen: false, endpoint })
+  }
 
   const handleRetryChange = (field: keyof RetryPolicyFormData, value: string) => {
     setRetryData((prev) => ({ ...prev, [field]: value }))
@@ -148,7 +151,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
       const updated = await service.updateEndpoint(endpoint.id, {
         url: url.trim(),
         rate_limit_rps: parseInt(rateLimitRps, 10),
-        description: description.trim() || undefined,
         retryStrategy: cleanValues.retryStrategy,
         retryMaxAttempts: cleanValues.retryMaxAttempts,
         retryBaseDelayMs: cleanValues.retryBaseDelayMs,
@@ -229,15 +231,6 @@ export const EditEndpointModal: React.FC<EditEndpointModalProps> = ({
           onChange={(e) => setRateLimitRps(e.target.value)}
           error={rateLimitError || undefined}
           helperText="Token bucket capacity allocated to this destination (1–500 RPS)."
-          disabled={isLoading}
-        />
-
-        <Input
-          label="Description / Purpose (Optional)"
-          placeholder="e.g. Production Billing Notification Receiver"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          helperText="Internal note or identifier."
           disabled={isLoading}
         />
 

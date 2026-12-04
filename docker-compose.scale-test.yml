@@ -1,0 +1,167 @@
+# Isolated multi-container deployment for Phase 9 Step 4 scaling & verification.
+# Always run under an explicit isolated project name (`-p hookforge_scale_test`)
+# and never shares volumes, ports, or databases with the development stack.
+
+x-app-common: &app-common
+  build: ./backend
+  image: hookforge-app-scale-test:latest
+  init: true
+  stop_grace_period: 25s
+  security_opt:
+    - no-new-privileges:true
+  command: ["node", "src/server.js"]
+  depends_on:
+    migrate_test:
+      condition: service_completed_successfully
+    redis_test:
+      condition: service_healthy
+    mock-receiver:
+      condition: service_healthy
+  environment:
+    NODE_ENV: staging
+    PORT: 8080
+    HOST: 0.0.0.0
+    DATABASE_HOST: postgres_test
+    DATABASE_PORT: 5432
+    DATABASE_USER: hookforge_scale
+    DATABASE_PASSWORD: scale_test_db_password_2026
+    DATABASE_NAME: webhooks_scale_test
+    DATABASE_SSL: "false"
+    DATABASE_POOL_MAX: 20
+    REDIS_ENABLED: "true"
+    REDIS_HOST: redis_test
+    REDIS_PORT: 6379
+    REDIS_DB: 0
+    REDIS_KEY_PREFIX: "hookforge_scale:"
+    ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+    SSRF_ALLOW_LOCAL: "true"
+    SSRF_ALLOW_TEST_HOSTS: "mock-receiver"
+    ACTUATOR_ALLOW_PUBLIC: "true"
+    WEBHOOK_SECRET_ENCRYPTION_KEY: "xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A="
+    LOG_LEVEL: info
+  healthcheck:
+    test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/actuator/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))\""]
+    interval: 5s
+    timeout: 3s
+    retries: 15
+    start_period: 10s
+  networks:
+    - scale_net
+
+services:
+  postgres_test:
+    image: postgres:16
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_DB: webhooks_scale_test
+      POSTGRES_USER: hookforge_scale
+      POSTGRES_PASSWORD: scale_test_db_password_2026
+    tmpfs:
+      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hookforge_scale -d webhooks_scale_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks:
+      - scale_net
+
+  redis_test:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks:
+      - scale_net
+
+  migrate_test:
+    build: ./backend
+    image: hookforge-app-scale-test:latest
+    command: ["node", "scripts/migrate.js"]
+    depends_on:
+      postgres_test:
+        condition: service_healthy
+    environment:
+      NODE_ENV: staging
+      DATABASE_HOST: postgres_test
+      DATABASE_PORT: 5432
+      DATABASE_USER: hookforge_scale
+      DATABASE_PASSWORD: scale_test_db_password_2026
+      DATABASE_NAME: webhooks_scale_test
+      DATABASE_SSL: "false"
+      WEBHOOK_SECRET_ENCRYPTION_KEY: "xtjJgOfow8xiWAGfiGe6t0aS9tD2ml8WQyA+524ki7A="
+    restart: "no"
+    networks:
+      - scale_net
+
+  mock-receiver:
+    image: node:24-alpine
+    working_dir: /app
+    command: ["node", "/app/scale-mock-receiver.mjs"]
+    volumes:
+      - ./backend/verification/scale-mock-receiver.mjs:/app/scale-mock-receiver.mjs:ro
+    ports:
+      - "127.0.0.1:19000:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:9000/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))\""]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - scale_net
+
+  app-1:
+    <<: *app-common
+    ports:
+      - "127.0.0.1:18081:8080"
+
+  app-2:
+    <<: *app-common
+    ports:
+      - "127.0.0.1:18082:8080"
+
+  app-3:
+    <<: *app-common
+    ports:
+      - "127.0.0.1:18083:8080"
+
+  nginx-lb:
+    image: nginx:1.27-alpine
+    depends_on:
+      app-1:
+        condition: service_healthy
+      app-2:
+        condition: service_healthy
+      app-3:
+        condition: service_healthy
+    volumes:
+      - ./backend/verification/nginx-scale-test.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18091:8091"
+      - "127.0.0.1:18092:8092"
+    networks:
+      - scale_net
+
+  prometheus_test:
+    image: prom/prometheus:v2.51.0
+    depends_on:
+      app-1:
+        condition: service_healthy
+    volumes:
+      - ./backend/verification/prometheus-scale-test.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:19090:9090"
+    networks:
+      - scale_net
+
+networks:
+  scale_net:
+    driver: bridge

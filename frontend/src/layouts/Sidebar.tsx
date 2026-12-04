@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../utils/cn'
 import { useApp } from '../context/AppContext'
+import { isDatabaseHealthy, normalizeWorkerStatus } from '../utils/healthStatus'
 
 interface NavItem {
   label: string
@@ -91,9 +92,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const loadDeadLettersCount = async () => {
       if (!service?.getDeadLetters) return
       try {
-        const deadLetters = await service.getDeadLetters()
+        const deadLetters = await service.getDeadLetters({ page: 1, pageSize: 1 })
         if (!isCancelled) {
-          setDeadLetterCount(Array.isArray(deadLetters) ? deadLetters.length : 0)
+          const total =
+            deadLetters &&
+            typeof deadLetters === 'object' &&
+            'pagination' in deadLetters &&
+            deadLetters.pagination &&
+            typeof deadLetters.pagination.totalRecords === 'number'
+              ? deadLetters.pagination.totalRecords
+              : Array.isArray(deadLetters)
+                ? deadLetters.length
+                : 0
+          setDeadLetterCount(total)
         }
       } catch {
         if (!isCancelled) {
@@ -125,11 +136,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [deadLetterCount])
 
   const isHealthy = backendHealth.status === 'up'
+  const isDegraded = backendHealth.status === 'degraded'
   const isChecking = backendHealth.status === 'checking'
-  const isDbUp =
-    backendHealth.database?.status === 'up' ||
-    backendHealth.checks?.database?.status === 'up' ||
-    (!backendHealth.database && !backendHealth.checks?.database && isHealthy)
+  const isDbUp = isDatabaseHealthy(backendHealth)
+  const workerStatus = backendHealth.checks?.worker
+    ? normalizeWorkerStatus(backendHealth.checks.worker.status)
+    : undefined
   const isRedisUp =
     backendHealth.redis?.status === 'up' ||
     backendHealth.checks?.redis?.status === 'up'
@@ -373,20 +385,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               'flex-col items-center py-1 gap-1 text-2xs cursor-pointer group',
               isCollapsed ? 'hidden lg:flex' : 'hidden'
             )}
-            title={`System Status: ${isDbUp ? 'Healthy' : isChecking ? 'Checking' : 'Degraded'} | Database: ${isDbUp ? 'Connected' : 'Offline'} | Delivery Engine: ${isDbUp ? 'Active' : 'Halted'}`}
+            title={`System Status: ${isHealthy ? 'Healthy' : isDegraded ? 'Degraded' : isChecking ? 'Checking' : 'Offline'} | Database: ${isDbUp ? 'Connected' : 'Offline'} | Delivery Engine: ${workerStatus === 'down' || workerStatus === 'unavailable' ? 'Halted' : workerStatus === 'degraded' ? 'Degraded' : isDbUp ? 'Active' : 'Halted'}`}
           >
             <div
               className={cn(
                 'w-2 h-2 rounded-full border',
-                isDbUp
+                isHealthy
                   ? 'bg-[#059669] border-[#059669]/40 shadow-xs'
-                  : isChecking
+                  : isDegraded || isChecking
                   ? 'bg-[#D97706] border-[#D97706]/40 animate-pulse'
                   : 'bg-[#DC2626] border-[#DC2626]/40'
               )}
             />
             <span className="text-3xs text-slate-400 font-mono leading-none">
-              {isDbUp ? 'UP' : isChecking ? '...' : 'OFF'}
+              {isHealthy ? 'UP' : isDegraded ? 'DEG' : isChecking ? '...' : 'OFF'}
             </span>
           </div>
 
@@ -407,11 +419,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span
                   className={cn(
                     'w-1.5 h-1.5 rounded-full inline-block shrink-0',
-                    isHealthy ? 'bg-[#059669]' : isChecking ? 'bg-[#D97706]' : 'bg-[#DC2626]'
+                    isHealthy ? 'bg-[#059669]' : isDegraded || isChecking ? 'bg-[#D97706]' : 'bg-[#DC2626]'
                   )}
                 />
-                <span className={cn(isHealthy ? 'text-[#059669]' : isChecking ? 'text-[#D97706]' : 'text-[#DC2626]')}>
-                  {isHealthy ? 'Healthy' : isChecking ? 'Checking' : 'Degraded'}
+                <span className={cn(isHealthy ? 'text-[#059669]' : isDegraded || isChecking ? 'text-[#D97706]' : 'text-[#DC2626]')}>
+                  {isHealthy ? 'Healthy' : isDegraded ? 'Degraded' : isChecking ? 'Checking' : 'Offline'}
                 </span>
               </span>
             </div>
@@ -442,8 +454,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               <div className="flex items-center justify-between text-slate-400">
                 <span>Delivery Engine</span>
-                <span className={cn('font-medium whitespace-nowrap', isDbUp ? 'text-slate-200' : 'text-[#DC2626]')}>
-                  {isDbUp ? 'Active' : 'Halted'}
+                <span
+                  className={cn(
+                    'font-medium whitespace-nowrap',
+                    workerStatus === 'down' || workerStatus === 'unavailable' || !isDbUp
+                      ? 'text-[#DC2626]'
+                      : workerStatus === 'degraded'
+                      ? 'text-[#D97706]'
+                      : 'text-slate-200'
+                  )}
+                >
+                  {workerStatus === 'down' || workerStatus === 'unavailable' || !isDbUp
+                    ? 'Halted'
+                    : workerStatus === 'degraded'
+                    ? 'Degraded'
+                    : 'Active'}
                 </span>
               </div>
             </div>

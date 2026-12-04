@@ -61,8 +61,8 @@ export async function ingest(tenantId, idempotencyKey, payloadJson) {
     const activeEndpointIds = await eventRepository.findActiveEndpointIdsForUpdate(tenantId, client);
     const deliveryCount = Array.isArray(activeEndpointIds) ? activeEndpointIds.length : 0;
 
-    // 3. Admission control (Backpressure): Enforce queue depth high-water mark for NEW events
-    if (backpressureService.isEnabled()) {
+    // 3. Admission control (Backpressure): Enforce queue depth high-water mark when fan-out > 0
+    if (deliveryCount > 0 && backpressureService.isEnabled()) {
       await backpressureService.checkIngestCapacity(tenantId, client, { deliveryCount });
     }
 

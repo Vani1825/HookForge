@@ -4,10 +4,26 @@
  */
 
 import { query } from '../../config/database.js';
+import {
+  isManagedTransactionClient,
+  registerTransactionHooks,
+} from '../../config/transactionHooks.js';
+import config from '../../config/index.js';
 import { createEndpoint } from '../../domain/models/endpoint.js';
 import { circuitState } from '../../domain/circuitState.js';
 import { encryptSecret, decryptSecret } from '../../utils/secretEncryption.js';
+import { consumeCircuitUpdateContext } from '../../services/resilience/circuitContextStore.js';
 import logger from '../../utils/logger.js';
+import cacheService from '../../services/cache/cacheService.js';
+import { isRedisCommandReady } from '../../config/redis.js';
+
+function invalidateEndpointCacheAsync(tenantId, endpointId) {
+  if (!tenantId || !endpointId || !isRedisCommandReady()) return;
+  Promise.all([
+    cacheService.del(`tenant:${tenantId}:endpoint:${endpointId}`),
+    cacheService.del(`tenant:${tenantId}:endpoints:list`),
+  ]).catch(() => {});
+}
 
 // Row mapper for Endpoint domain model
 function mapRowToEndpoint(row) {
@@ -324,22 +340,41 @@ export async function findActiveByTenant(tenantId, client = null) {
  */
 export async function findDueEndpoints(limit = 50, client = null) {
   const sql = `
-    SELECT
-      e.*,
-      MIN(d.next_attempt_at) AS earliest_due
-    FROM deliveries d
-    JOIN endpoints e ON d.endpoint_id = e.id
-    WHERE d.state IN ('PENDING', 'RETRYING')
-      AND d.next_attempt_at <= now()
-      AND e.active = true
-      AND d.seq = (
-        SELECT MIN(d2.seq)
-        FROM deliveries d2
-        WHERE d2.endpoint_id = d.endpoint_id
-          AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
-      )
-    GROUP BY e.id
-    ORDER BY earliest_due ASC
+    WITH due_endpoints AS (
+      SELECT
+        e.*,
+        MIN(d.next_attempt_at) AS earliest_due
+      FROM deliveries d
+      JOIN endpoints e ON d.endpoint_id = e.id
+      WHERE d.state IN ('PENDING', 'RETRYING')
+        AND d.next_attempt_at <= now()
+        AND e.active = true
+        AND (
+          e.circuit_state IS NULL
+          OR e.circuit_state != 'OPEN'
+          OR e.circuit_until IS NULL
+          OR e.circuit_until <= now()
+        )
+        AND d.seq = (
+          SELECT MIN(d2.seq)
+          FROM deliveries d2
+          WHERE d2.endpoint_id = d.endpoint_id
+            AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
+        )
+      GROUP BY e.id
+    ),
+    ranked_endpoints AS (
+      SELECT
+        *,
+        ROW_NUMBER() OVER (
+          PARTITION BY tenant_id
+          ORDER BY earliest_due ASC, id ASC
+        ) AS tenant_rank
+      FROM due_endpoints
+    )
+    SELECT *
+    FROM ranked_endpoints
+    ORDER BY tenant_rank ASC, earliest_due ASC
     LIMIT $1
   `;
 
@@ -442,26 +477,246 @@ export async function allocate(endpointId, client = null) {
 // ============ EndpointHealthStore Implementation ============
 
 /**
- * Save circuit breaker state update.
+ * Atomically claim a single HALF_OPEN recovery probe in PostgreSQL across instances.
+ * Transitions expired OPEN or expired HALF_OPEN -> active HALF_OPEN with probe lease.
+ * @param {string} endpointId
+ * @param {number} [nowMs=Date.now()]
+ * @param {number} [probeLeaseMs=30000]
+ * @returns {Promise<Object|null>} Updated Endpoint domain model if claimed, else null
  */
-export async function saveCircuit(endpointId, update) {
-  const { circuitState, circuitUntil, consecutiveFailures } = update;
+export async function claimCircuitProbe(endpointId, nowMs = Date.now(), probeLeaseMs = 30000) {
+  const nowIso = new Date(nowMs).toISOString();
+  const probeUntilIso = new Date(nowMs + probeLeaseMs).toISOString();
 
   const sql = `
     UPDATE endpoints
-    SET circuit_state = $1,
-        circuit_until = $2,
-        consecutive_failures = $3
-    WHERE id = $4
+    SET circuit_state = 'HALF_OPEN',
+        circuit_until = $2::timestamptz
+    WHERE id = $1
+      AND (
+        (circuit_state = 'OPEN' AND (circuit_until IS NULL OR circuit_until <= $3::timestamptz))
+        OR
+        (circuit_state = 'HALF_OPEN' AND (circuit_until IS NULL OR circuit_until <= $3::timestamptz))
+      )
+    RETURNING *
   `;
 
   try {
-    await query(sql, [
-      circuitState.toString(),
-      circuitUntil,
-      consecutiveFailures,
+    const result = await query(sql, [endpointId, probeUntilIso, nowIso]);
+    return result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+  } catch (error) {
+    logger.error('Failed to claim circuit probe', {
+      error: error.message,
       endpointId,
-    ]);
+    });
+    throw error;
+  }
+}
+
+/**
+ * Release an active HALF_OPEN probe lease on cancellation or error so another probe
+ * can proceed immediately instead of waiting for probeLeaseMs to expire.
+ * @param {string} endpointId
+ * @param {string|Date|null} [expectedCircuitUntil=null] - Fencing timestamp from claimed probe
+ * @param {string|Date} [restoreUntilIso=new Date().toISOString()]
+ * @returns {Promise<Object|null>} Updated Endpoint domain model or null if fenced/not HALF_OPEN
+ */
+export async function releaseCircuitProbe(
+  endpointId,
+  expectedCircuitUntil = null,
+  restoreUntilIso = new Date().toISOString()
+) {
+  const untilIso = restoreUntilIso instanceof Date ? restoreUntilIso.toISOString() : restoreUntilIso;
+  const expectedIso = expectedCircuitUntil
+    ? expectedCircuitUntil instanceof Date
+      ? expectedCircuitUntil.toISOString()
+      : expectedCircuitUntil
+    : null;
+
+  const params = expectedIso ? [endpointId, untilIso, expectedIso] : [endpointId, untilIso];
+  const fencingClause = expectedIso ? ' AND circuit_until = $3::timestamptz' : '';
+
+  const sql = `
+    UPDATE endpoints
+    SET circuit_state = 'OPEN',
+        circuit_until = $2::timestamptz
+    WHERE id = $1
+      AND circuit_state = 'HALF_OPEN'${fencingClause}
+    RETURNING *
+  `;
+
+  try {
+    const result = await query(sql, params);
+    const updated = result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    if (updated) {
+      invalidateEndpointCacheAsync(updated.tenantId, updated.id);
+    }
+    return updated;
+  } catch (error) {
+    logger.error('Failed to release circuit probe', {
+      error: error.message,
+      endpointId,
+    });
+    throw error;
+  }
+}
+
+/**
+ * Atomically persist circuit breaker state transition with stale-outcome protection.
+ * Prevents concurrent failure counter lost-updates and fences out stale snapshots/probes.
+ */
+export async function saveCircuit(endpointId, update, options = {}) {
+  const ctx = { ...(consumeCircuitUpdateContext(update) || {}), ...options };
+  const stateStr = update?.circuitState?.toString() || update?.circuitState;
+
+  if (stateStr === 'HALF_OPEN') {
+    const rawUntil = update?.circuitUntil;
+    const probeUntilIso = rawUntil
+      ? rawUntil instanceof Date
+        ? rawUntil.toISOString()
+        : rawUntil
+      : null;
+
+    const sql = `
+      UPDATE endpoints
+      SET circuit_state = 'HALF_OPEN',
+          circuit_until = $2::timestamptz
+      WHERE id = $1
+      RETURNING *
+    `;
+
+    try {
+      const result = await query(sql, [endpointId, probeUntilIso]);
+      return result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    } catch (error) {
+      logger.error('Failed to save circuit state', {
+        error: error.message,
+        endpointId,
+      });
+      throw error;
+    }
+  }
+
+  const isFailure =
+    ctx.isFailure !== undefined
+      ? Boolean(ctx.isFailure)
+      : Number(update?.consecutiveFailures) > 0 || stateStr === 'OPEN';
+  const previousState = ctx.previousState?.toString() || ctx.previousState || null;
+  const expectedCircuitUntil = ctx.expectedCircuitUntil
+    ? ctx.expectedCircuitUntil instanceof Date
+      ? ctx.expectedCircuitUntil.toISOString()
+      : ctx.expectedCircuitUntil
+    : null;
+  const nowMs = Number.isFinite(ctx.now) ? ctx.now : Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const threshold = ctx.failureThreshold ?? config?.circuit?.failureThreshold ?? 5;
+  const openDurationMs = ctx.openDurationMs ?? config?.circuit?.openDurationMs ?? 60000;
+  const rawUntil = update?.circuitUntil;
+  const openUntilIso = rawUntil
+    ? rawUntil instanceof Date
+      ? rawUntil.toISOString()
+      : rawUntil
+    : new Date(nowMs + openDurationMs).toISOString();
+
+  let sql;
+  let params;
+
+  if (isFailure) {
+    if (previousState === 'HALF_OPEN') {
+      params = expectedCircuitUntil
+        ? [endpointId, openUntilIso, expectedCircuitUntil]
+        : [endpointId, openUntilIso];
+      const fencing = expectedCircuitUntil ? ' AND circuit_until = $3::timestamptz' : '';
+      sql = `
+        UPDATE endpoints
+        SET circuit_state = 'OPEN',
+            circuit_until = $2::timestamptz,
+            consecutive_failures = consecutive_failures + 1
+        WHERE id = $1
+          AND circuit_state = 'HALF_OPEN'${fencing}
+        RETURNING *
+      `;
+    } else if (previousState === 'CLOSED') {
+      params = [endpointId, threshold, openUntilIso];
+      sql = `
+        UPDATE endpoints
+        SET consecutive_failures = consecutive_failures + 1,
+            circuit_state = CASE
+              WHEN consecutive_failures + 1 >= $2 THEN 'OPEN'
+              ELSE 'CLOSED'
+            END,
+            circuit_until = CASE
+              WHEN consecutive_failures + 1 >= $2 THEN $3::timestamptz
+              ELSE NULL
+            END
+        WHERE id = $1
+          AND circuit_state = 'CLOSED'
+        RETURNING *
+      `;
+    } else {
+      params = [endpointId, threshold, openUntilIso, nowIso];
+      sql = `
+        UPDATE endpoints
+        SET consecutive_failures = consecutive_failures + 1,
+            circuit_state = CASE
+              WHEN circuit_state IN ('HALF_OPEN', 'OPEN') THEN 'OPEN'
+              WHEN consecutive_failures + 1 >= $2 THEN 'OPEN'
+              ELSE 'CLOSED'
+            END,
+            circuit_until = CASE
+              WHEN circuit_state IN ('HALF_OPEN', 'OPEN') OR consecutive_failures + 1 >= $2 THEN $3::timestamptz
+              ELSE NULL
+            END
+        WHERE id = $1
+          AND NOT (circuit_state = 'OPEN' AND circuit_until > $4::timestamptz)
+        RETURNING *
+      `;
+    }
+  } else {
+    // Success / reset to CLOSED
+    if (previousState === 'HALF_OPEN') {
+      params = expectedCircuitUntil ? [endpointId, expectedCircuitUntil] : [endpointId];
+      const fencing = expectedCircuitUntil ? ' AND circuit_until = $2::timestamptz' : '';
+      sql = `
+        UPDATE endpoints
+        SET circuit_state = 'CLOSED',
+            circuit_until = NULL,
+            consecutive_failures = 0
+        WHERE id = $1
+          AND circuit_state = 'HALF_OPEN'${fencing}
+        RETURNING *
+      `;
+    } else if (previousState === 'CLOSED') {
+      params = [endpointId];
+      sql = `
+        UPDATE endpoints
+        SET circuit_state = 'CLOSED',
+            circuit_until = NULL,
+            consecutive_failures = 0
+        WHERE id = $1
+          AND circuit_state = 'CLOSED'
+        RETURNING *
+      `;
+    } else {
+      params = [endpointId];
+      sql = `
+        UPDATE endpoints
+        SET circuit_state = 'CLOSED',
+            circuit_until = NULL,
+            consecutive_failures = 0
+        WHERE id = $1
+        RETURNING *
+      `;
+    }
+  }
+
+  try {
+    const result = await query(sql, params);
+    const updated = result?.rows?.[0] ? mapRowToEndpoint(result.rows[0]) : null;
+    if (updated && (isFailure || previousState !== 'CLOSED')) {
+      invalidateEndpointCacheAsync(updated.tenantId, updated.id);
+    }
+    return updated;
   } catch (error) {
     logger.error('Failed to save circuit state', {
       error: error.message,
@@ -474,15 +729,32 @@ export async function saveCircuit(endpointId, update) {
 /**
  * Deactivate an endpoint.
  */
-export async function deactivate(endpointId) {
+export async function deactivate(endpointId, client = null) {
   const sql = `
     UPDATE endpoints
     SET active = false
     WHERE id = $1
+    RETURNING id, tenant_id
   `;
 
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
   try {
-    await query(sql, [endpointId]);
+    const result = await queryFn(sql, [endpointId]);
+    const row = result?.rows?.[0];
+    if (row) {
+      if (client && isManagedTransactionClient(client)) {
+        registerTransactionHooks(client, {
+          onCommit: async () => {
+            invalidateEndpointCacheAsync(row.tenant_id, row.id);
+          },
+        });
+      } else {
+        invalidateEndpointCacheAsync(row.tenant_id, row.id);
+      }
+      return { id: row.id, tenantId: row.tenant_id, active: false };
+    }
+    return null;
   } catch (error) {
     logger.error('Failed to deactivate endpoint', {
       error: error.message,
@@ -576,6 +848,8 @@ export default {
   // SequenceAllocator
   allocate,
   // EndpointHealthStore
+  claimCircuitProbe,
+  releaseCircuitProbe,
   saveCircuit,
   deactivate,
 };

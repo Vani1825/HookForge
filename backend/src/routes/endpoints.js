@@ -12,6 +12,7 @@ import { apiKeyAuth, TENANT_ID_ATTRIBUTE } from '../middleware/auth.js';
 import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middleware/rbac.js';
 import { recordAuditEvent, AUDIT_ACTIONS } from '../services/security/auditService.js';
 import endpointService from '../services/endpoint/endpointService.js';
+import { toResponseDTO } from '../domain/models/endpoint.js';
 import logger from '../utils/logger.js';
 
 const router = express.Router();
@@ -174,37 +175,9 @@ router.post(
         details: { url: endpoint.url, rateLimitRps: endpoint.rateLimitRps },
       }).catch(() => {});
 
-      const circuit = endpoint.circuitState ? endpoint.circuitState.toString() : 'CLOSED';
       res.status(201).json({
-        id: endpoint.id,
-        url: endpoint.url,
+        ...toResponseDTO(endpoint),
         secret: endpoint.secret, // Secret shown only on create
-        active: endpoint.active,
-        rateLimitRps: endpoint.rateLimitRps,
-        rate_limit_rps: endpoint.rateLimitRps,
-        circuitState: circuit,
-        circuit_state: circuit,
-        consecutiveFailures: endpoint.consecutiveFailures,
-        consecutive_failures: endpoint.consecutiveFailures,
-        retryStrategy: endpoint.retryStrategy || 'EXPONENTIAL',
-        retry_strategy: endpoint.retryStrategy || 'EXPONENTIAL',
-        retryMaxAttempts: endpoint.retryMaxAttempts ?? 8,
-        retry_max_attempts: endpoint.retryMaxAttempts ?? 8,
-        retryBaseDelayMs: endpoint.retryBaseDelayMs ?? 5000,
-        retry_base_delay_ms: endpoint.retryBaseDelayMs ?? 5000,
-        retryMaxDelayMs: endpoint.retryMaxDelayMs ?? 3600000,
-        retry_max_delay_ms: endpoint.retryMaxDelayMs ?? 3600000,
-        retryBackoffMultiplier: endpoint.retryBackoffMultiplier ?? 2.0,
-        retry_backoff_multiplier: endpoint.retryBackoffMultiplier ?? 2.0,
-        retryPolicy: {
-          strategy: endpoint.retryStrategy || 'EXPONENTIAL',
-          maxAttempts: endpoint.retryMaxAttempts ?? 8,
-          baseDelayMs: endpoint.retryBaseDelayMs ?? 5000,
-          maxDelayMs: endpoint.retryMaxDelayMs ?? 3600000,
-          backoffMultiplier: endpoint.retryBackoffMultiplier ?? 2.0,
-        },
-        createdAt: endpoint.createdAt,
-        created_at: endpoint.createdAt,
       });
     } catch (error) {
       if (error.name === 'ValidationError' || error.type === 'validation_error' || error.statusCode === 400) {

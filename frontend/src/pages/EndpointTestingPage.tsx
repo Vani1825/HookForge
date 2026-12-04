@@ -108,14 +108,30 @@ export const EndpointTestingPage: React.FC = () => {
   }, [service, queryEndpointId, selectedEndpointId, addToast])
 
   useEffect(() => {
-    loadEndpoints()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadEndpoints()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadEndpoints, mode])
 
   // Sync endpoint selection with query params
   useEffect(() => {
-    if (queryEndpointId) {
+    if (!queryEndpointId) return
+    let isMounted = true
+    const sync = async () => {
+      await Promise.resolve()
+      if (!isMounted) return
       setSelectedEndpointId(queryEndpointId)
       setTargetType('saved')
+    }
+    void sync()
+    return () => {
+      isMounted = false
     }
   }, [queryEndpointId])
 

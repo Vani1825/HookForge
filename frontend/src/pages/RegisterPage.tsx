@@ -11,7 +11,7 @@ import { formatErrorMessage } from '../api/client'
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate()
   const { register } = useAuth()
-  const { setMode } = useApp()
+  const { setMode, demoModeAllowed } = useApp()
 
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -58,6 +58,7 @@ export const RegisterPage: React.FC = () => {
   }
 
   const handleDemoMode = () => {
+    if (!demoModeAllowed) return
     setMode('demo')
     navigate('/', { replace: true })
   }
@@ -73,14 +74,16 @@ export const RegisterPage: React.FC = () => {
           <span className="font-bold text-[#202938] tracking-tight text-base">HookForge</span>
         </Link>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleDemoMode}
-          leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
-        >
-          Explore Demo Mode
-        </Button>
+        {demoModeAllowed && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleDemoMode}
+            leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
+          >
+            Explore Demo Mode
+          </Button>
+        )}
       </div>
 
       {/* Register Card Form */}
@@ -196,14 +199,16 @@ export const RegisterPage: React.FC = () => {
                 </Link>
               </p>
 
-              <button
-                type="button"
-                onClick={handleDemoMode}
-                className="text-xs text-[#64748B] hover:text-[#202938] flex items-center justify-center gap-1 mx-auto cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />
-                <span>Bypass authentication and use local demo mode</span>
-              </button>
+              {demoModeAllowed && (
+                <button
+                  type="button"
+                  onClick={handleDemoMode}
+                  className="text-xs text-[#64748B] hover:text-[#202938] flex items-center justify-center gap-1 mx-auto cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />
+                  <span>Bypass authentication and use local demo mode</span>
+                </button>
+              )}
             </div>
           </CardContent>
         </Card>

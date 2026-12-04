@@ -10,6 +10,7 @@ import { createDeliveryAttempt } from '../../domain/models/deliveryAttempt.js';
 import { deliveryOutcome } from '../../domain/deliveryOutcome.js';
 import { findById } from '../../repositories/jdbc/eventRepository.js';
 import { sanitizeHeaders, sanitizeResponseBody } from '../../utils/redaction.js';
+import { getActiveDeliveryAbortSignal } from './deliveryAbortContext.js';
 import config from '../../config/index.js';
 import logger from '../../utils/logger.js';
 
@@ -19,9 +20,10 @@ const RESPONSE_CAPTURE_LIMIT_BYTES = 65536;
  * Execute a single delivery attempt.
  * @param {Object} delivery - Delivery object
  * @param {Object} endpoint - Endpoint object with url and secret
+ * @param {Object} [options={}] - Optional execution controls (e.g. signal)
  * @returns {Promise<Object>} Delivery attempt with outcome
  */
-export async function execute(delivery, endpoint) {
+export async function execute(delivery, endpoint, options = {}) {
   const startedAt = new Date().toISOString();
   const timestamp = Math.floor(Date.now() / 1000); // Unix timestamp in seconds
   let safeRequestHeaders = null;
@@ -64,6 +66,8 @@ export async function execute(delivery, endpoint) {
     // Safe request headers for logging & persistence (never persist signature plaintext)
     safeRequestHeaders = sanitizeHeaders(requestHeaders);
 
+    const signal = options.signal || getActiveDeliveryAbortSignal();
+
     // Send webhook with configured timeouts, response limits, and bounded response capture
     const result = await httpWebhookSender.send(
       endpoint.url,
@@ -77,6 +81,7 @@ export async function execute(delivery, endpoint) {
         captureResponse: true,
         captureResponseBody: true,
         maxCaptureBytes: RESPONSE_CAPTURE_LIMIT_BYTES,
+        ...(signal ? { signal } : {}),
       }
     );
 

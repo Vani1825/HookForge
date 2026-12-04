@@ -52,14 +52,22 @@ export const Header: React.FC<HeaderProps> = ({
         return { section: 'Workspace', title: 'Overview' }
       case '/endpoints':
         return { section: 'Workspace', title: 'Endpoints' }
+      case '/templates':
+        return { section: 'Workspace', title: 'Templates' }
+      case '/endpoint-testing':
+        return { section: 'Workspace', title: 'Endpoint Testing' }
       case '/events':
         return { section: 'Workspace', title: 'Events' }
       case '/deliveries':
         return { section: 'Workspace', title: 'Deliveries' }
+      case '/scheduled-deliveries':
+        return { section: 'Operations', title: 'Scheduled Deliveries' }
       case '/dead-letters':
         return { section: 'Operations', title: 'Dead Letter Queue' }
       case '/replay':
         return { section: 'Operations', title: 'Replay Queue' }
+      case '/monitoring':
+        return { section: 'Operations', title: 'System Monitoring' }
       case '/analytics':
         return { section: 'Insights', title: 'Analytics' }
       case '/settings':
@@ -313,11 +321,18 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 {/* Header info */}
                 <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <div className="w-6 h-6 rounded-full bg-[#F0FDFA] text-[#0F766E] border border-[#CCFBF1] flex items-center justify-center font-bold text-2xs shrink-0">
-                      DEV
+                      {(user?.fullName || 'HF')
+                        .split(' ')
+                        .map((part) => part[0])
+                        .join('')
+                        .substring(0, 2)
+                        .toUpperCase()}
                     </div>
-                    <span className="font-semibold text-[#0F172A] truncate">Developer Workspace</span>
+                    <span className="font-semibold text-[#0F172A] truncate">
+                      {currentWorkspace?.name || user?.fullName || 'Developer Workspace'}
+                    </span>
                   </div>
                 </div>
 

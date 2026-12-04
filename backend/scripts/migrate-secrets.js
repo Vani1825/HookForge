@@ -16,6 +16,7 @@ import pg from 'pg';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../src/config/index.js';
+import { buildPoolConfig } from '../src/config/database.js';
 import { encryptSecret } from '../src/utils/secretEncryption.js';
 
 /**
@@ -204,13 +205,7 @@ export async function runSecretMigration(
     const { isDryRun, clearLegacy } = parseArgs(args);
 
     if (!pool) {
-      pool = new pg.Pool({
-        host: config.database.host,
-        port: config.database.port,
-        database: config.database.database,
-        user: config.database.user,
-        password: config.database.password,
-      });
+      pool = new pg.Pool(buildPoolConfig(config.database));
     }
 
     console.log('--- HookForge Webhook Secret Encryption Migration ---');

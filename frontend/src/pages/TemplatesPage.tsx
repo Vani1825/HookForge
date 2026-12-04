@@ -66,7 +66,15 @@ export const TemplatesPage: React.FC = () => {
   }, [service])
 
   useEffect(() => {
-    loadTemplates()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadTemplates()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadTemplates, mode])
 
   // Client-side filtering & search

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import type { Delivery, DeliveryAttempt, DeliveryLogEntry, DeliveryDiagnostics, ResendDeliveryResult } from '../types'
 import { Drawer } from './ui/Drawer'
 import { StatusBadge } from './StatusBadge'
@@ -58,7 +58,7 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
 }) => {
   const { service, addToast } = useApp()
 
-  const [delivery, setDelivery] = useState<Delivery | null>(initialDelivery)
+  const [deliveryOverride, setDeliveryOverride] = useState<Delivery | null>(null)
   const [activeTab, setActiveTab] = useState<TabType>('overview')
 
   const [copiedDeliveryId, setCopiedDeliveryId] = useState(false)
@@ -87,83 +87,102 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
   const [logsError, setLogsError] = useState<string | null>(null)
   const [diagnosticsData, setDiagnosticsData] = useState<DeliveryDiagnostics | undefined>(undefined)
 
-  useEffect(() => {
-    setDelivery(initialDelivery)
-    setReplayConfirmOpen(false)
-    setReplayError(null)
-  }, [initialDelivery])
+  const requestSeqRef = useRef(0)
 
-  const activeDelivery = delivery || initialDelivery
+  const activeDelivery =
+    deliveryOverride && deliveryOverride.id === initialDelivery?.id
+      ? deliveryOverride
+      : initialDelivery
   const deliveryId = activeDelivery?.id
+  const initialAttempts = activeDelivery?.attempts
+  const initialDiagnostics = activeDelivery?.diagnostics
+  const deliveryCreatedAt = activeDelivery?.created_at
+  const deliveryState = activeDelivery?.state
 
-  // Load detailed attempts and logs when drawer opens
+  // Load detailed attempts and logs when drawer opens or selected delivery changes
   useEffect(() => {
-    if (!isOpen || !deliveryId) {
-      setAttemptsData([])
-      setLogsData([])
-      setDiagnosticsData(undefined)
-      setActiveTab('overview')
-      return
-    }
-
+    const seq = ++requestSeqRef.current
     let isMounted = true
 
-    // Initial seed from delivery object if present
-    if (activeDelivery?.attempts) {
-      setAttemptsData(activeDelivery.attempts)
-    }
-    if (activeDelivery?.diagnostics) {
-      setDiagnosticsData(activeDelivery.diagnostics)
-    }
+    const runLoad = async () => {
+      await Promise.resolve()
+      if (!isMounted || seq !== requestSeqRef.current) return
 
-    const fetchAttempts = async () => {
+      setReplayConfirmOpen(false)
+      setReplayError(null)
+
+      if (!isOpen || !deliveryId) {
+        setAttemptsData([])
+        setLogsData([])
+        setDiagnosticsData(undefined)
+        setActiveTab('overview')
+        setIsLoadingAttempts(false)
+        setIsLoadingLogs(false)
+        return
+      }
+
+      if (initialAttempts) {
+        setAttemptsData(initialAttempts)
+      }
+      if (initialDiagnostics) {
+        setDiagnosticsData(initialDiagnostics)
+      }
+
       setIsLoadingAttempts(true)
       setAttemptsError(null)
-      try {
-        const res = await service.getDeliveryAttempts(deliveryId)
-        if (isMounted) {
+      setIsLoadingLogs(true)
+      setLogsError(null)
+
+      const fetchAttempts = async () => {
+        try {
+          const res = await service.getDeliveryAttempts(deliveryId)
+          if (!isMounted || seq !== requestSeqRef.current) return
           if (res?.attempts && res.attempts.length > 0) {
             setAttemptsData(res.attempts)
-          } else if (activeDelivery?.attempts && activeDelivery.attempts.length > 0) {
-            setAttemptsData(activeDelivery.attempts)
+          } else if (initialAttempts && initialAttempts.length > 0) {
+            setAttemptsData(initialAttempts)
           } else {
             setAttemptsData([])
           }
-        }
-      } catch {
-        if (isMounted) {
-          if (!activeDelivery?.attempts || activeDelivery.attempts.length === 0) {
+        } catch {
+          if (!isMounted || seq !== requestSeqRef.current) return
+          if (!initialAttempts || initialAttempts.length === 0) {
             setAttemptsError('Failed to fetch detailed attempts history.')
           }
+        } finally {
+          if (isMounted && seq === requestSeqRef.current) {
+            setIsLoadingAttempts(false)
+          }
         }
-      } finally {
-        if (isMounted) setIsLoadingAttempts(false)
       }
-    }
 
-    const fetchLogs = async () => {
-      setIsLoadingLogs(true)
-      setLogsError(null)
-      try {
-        const res = await service.getDeliveryLogs(deliveryId)
-        if (isMounted) {
+      const fetchLogs = async () => {
+        try {
+          const res = await service.getDeliveryLogs(deliveryId)
+          if (!isMounted || seq !== requestSeqRef.current) return
           if (res?.logs && res.logs.length > 0) {
             setLogsData(res.logs)
             if (res.diagnostics) {
               setDiagnosticsData(res.diagnostics)
             }
+            if (
+              Array.isArray(res.attempts) &&
+              res.attempts.length > 0 &&
+              (!initialAttempts || initialAttempts.length === 0)
+            ) {
+              setAttemptsData(res.attempts)
+            }
           } else {
-            // Fallback logs from delivery if delivery is not in mockStore
             const fallbackLogs: DeliveryLogEntry[] = [
               {
-                timestamp: activeDelivery?.created_at || new Date().toISOString(),
+                timestamp: deliveryCreatedAt || new Date().toISOString(),
                 level: 'INFO',
                 event: 'DELIVERY_CREATED',
-                message: `Delivery created and queued in state ${activeDelivery?.state || 'PENDING'}`,
+                message: `Delivery created and queued in state ${deliveryState || 'PENDING'}`,
               },
             ]
-            if (activeDelivery?.attempts && activeDelivery.attempts.length > 0) {
-              activeDelivery.attempts.forEach((att) => {
+            if (initialAttempts && initialAttempts.length > 0) {
+              initialAttempts.forEach((att) => {
                 const code = att.status_code ?? att.statusCode
                 const num = att.attempt_no ?? att.attemptNumber ?? 1
                 fallbackLogs.push({
@@ -181,32 +200,34 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
             }
             setLogsData(fallbackLogs)
           }
-        }
-      } catch {
-        if (isMounted) {
+        } catch {
+          if (!isMounted || seq !== requestSeqRef.current) return
           setLogsError('Failed to fetch diagnostic execution logs.')
+        } finally {
+          if (isMounted && seq === requestSeqRef.current) {
+            setIsLoadingLogs(false)
+          }
         }
-      } finally {
-        if (isMounted) setIsLoadingLogs(false)
       }
+
+      await Promise.all([fetchAttempts(), fetchLogs()])
     }
 
-    fetchAttempts()
-    fetchLogs()
+    void runLoad()
 
     return () => {
       isMounted = false
     }
-  }, [isOpen, deliveryId, service, activeDelivery?.attempts, activeDelivery?.diagnostics])
+  }, [isOpen, deliveryId, service, initialAttempts, initialDiagnostics, deliveryCreatedAt, deliveryState])
 
   const handleResendSuccess = async (result: ResendDeliveryResult) => {
     if (result.delivery) {
-      setDelivery(result.delivery)
+      setDeliveryOverride(result.delivery)
     }
     if (deliveryId) {
       try {
         const updated = await service.getDeliveryById(deliveryId)
-        if (updated) setDelivery(updated)
+        if (updated) setDeliveryOverride(updated)
         const atts = await service.getDeliveryAttempts(deliveryId)
         if (atts?.attempts) setAttemptsData(atts.attempts)
         const logs = await service.getDeliveryLogs(deliveryId)
@@ -292,7 +313,7 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
           // Fall back to constructed fresh delivery
         }
 
-        setDelivery(freshDelivery)
+        setDeliveryOverride(freshDelivery)
         setReplayConfirmOpen(false)
         onReplaySuccess?.(freshDelivery)
       } else {
@@ -1067,7 +1088,7 @@ export const DeliveryDetailDrawer: React.FC<DeliveryDetailDrawerProps> = ({
                     const code = att.status_code ?? att.statusCode
                     const lat = att.latency_ms ?? att.latencyMs ?? 0
                     const err = att.error ?? att.errorMessage
-                    const started = att.started_at || att.attemptedAt || new Date().toISOString()
+                    const started = att.started_at || att.attemptedAt
                     const statusInfo = formatStatusCode(code)
                     const isExpanded = Boolean(expandedAttemptIds[att.id])
                     const reqHeaders = att.request_headers || att.requestHeaders

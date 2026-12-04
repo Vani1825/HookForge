@@ -51,20 +51,32 @@ export const EndpointTestModal: React.FC<EndpointTestModalProps> = ({
   const [activeTab, setActiveTab] = useState<'request' | 'response'>('request')
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return
+    let isMounted = true
+    const initModal = async () => {
+      await Promise.resolve()
+      if (!isMounted) return
+      setResult(null)
+      setError(null)
+      setActiveTab('request')
       if (endpoint?.id) {
         setSelectedEndpointId(endpoint.id)
       } else {
-        service.getEndpoints().then((list) => {
+        try {
+          const list = await service.getEndpoints()
+          if (!isMounted) return
           setEndpoints(list)
           if (list.length > 0 && !selectedEndpointId) {
             setSelectedEndpointId(list[0].id)
           }
-        }).catch(() => {})
+        } catch {
+          // ignore
+        }
       }
-      setResult(null)
-      setError(null)
-      setActiveTab('request')
+    }
+    void initModal()
+    return () => {
+      isMounted = false
     }
   }, [isOpen, endpoint, service, selectedEndpointId])
 

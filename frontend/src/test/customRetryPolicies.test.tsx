@@ -10,11 +10,11 @@ import {
 } from '../api/endpoints'
 import { mockStore } from '../mocks/mockStore'
 import { AppProvider } from '../context/AppContext'
+import { RetryPolicyConfigForm } from '../components/RetryPolicyConfigForm'
 import {
-  RetryPolicyConfigForm,
   validateRetryPolicyForm,
   DEFAULT_RETRY_FORM_DATA,
-} from '../components/RetryPolicyConfigForm'
+} from '../utils/retryPolicy'
 import { CreateEndpointModal } from '../components/CreateEndpointModal'
 import { EditEndpointModal } from '../components/EditEndpointModal'
 import { EndpointDetailDrawer } from '../components/EndpointDetailDrawer'

@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RedisRateLimitStore } from '../../src/services/rateLimit/redisRateLimitStore.js';
 import { MemoryRateLimitStore, DelegatingRateLimitStore } from '../../src/services/rateLimit/rateLimitStore.js';
+import config from '../../src/config/index.js';
 
 describe('RedisRateLimitStore', () => {
   let mockClock;
@@ -169,6 +170,53 @@ describe('RedisRateLimitStore', () => {
       const res = await store.consume('tenant', 'tenant-fallback', 10, 1000);
       expect(res.allowed).toBe(true);
       expect(res.current).toBe(1);
+    });
+  });
+
+  describe('Production distributed enforcement', () => {
+    it('fails closed instead of using process-local counters when Redis is unavailable', async () => {
+      const originalNodeEnv = config.nodeEnv;
+      const originalRedisEnabled = config.redis.enabled;
+      config.nodeEnv = 'production';
+      config.redis.enabled = true;
+      const fallbackMemory = new MemoryRateLimitStore({ clock: mockClock, cleanupIntervalMs: 0 });
+      const store = new RedisRateLimitStore({ redisClient: null, fallbackStore: fallbackMemory, clock: mockClock });
+
+      try {
+        await expect(store.consume('tenant', 'tenant-a', 1, 1000)).rejects.toThrow(
+          'Distributed rate limiting is temporarily unavailable'
+        );
+        await expect(store.get('tenant', 'tenant-a', 1, 1000)).rejects.toThrow(
+          'Distributed rate limiting is temporarily unavailable'
+        );
+        expect(fallbackMemory.entries.size).toBe(0);
+      } finally {
+        config.nodeEnv = originalNodeEnv;
+        config.redis.enabled = originalRedisEnabled;
+        fallbackMemory.destroy();
+      }
+    });
+
+    it('fails closed on Redis command errors in production', async () => {
+      const originalNodeEnv = config.nodeEnv;
+      const originalRedisEnabled = config.redis.enabled;
+      config.nodeEnv = 'production';
+      config.redis.enabled = true;
+      const store = new RedisRateLimitStore({
+        redisClient: { eval: vi.fn().mockRejectedValue(new Error('connection lost')) },
+        fallbackStore: new MemoryRateLimitStore({ clock: mockClock, cleanupIntervalMs: 0 }),
+        clock: mockClock,
+      });
+
+      try {
+        await expect(store.consume('tenant', 'tenant-a', 1, 1000)).rejects.toThrow(
+          'Distributed rate limiting is temporarily unavailable'
+        );
+      } finally {
+        config.nodeEnv = originalNodeEnv;
+        config.redis.enabled = originalRedisEnabled;
+        store.destroy();
+      }
     });
   });
 

@@ -1,6 +1,6 @@
 import { apiClient } from './client'
-import type { WebhookEvent, IngestResult, PaginationMeta } from '../types'
-import { createPaginatedList, type PaginatedList } from './deliveries'
+import type { WebhookEvent, IngestResult } from '../types'
+import { buildPaginatedList, type PaginatedList } from './pagination'
 
 export interface IngestEventInput {
   idempotency_key: string
@@ -8,14 +8,55 @@ export interface IngestEventInput {
   event_type?: string
 }
 
-function normalizeEvent(e: any): WebhookEvent {
-  if (!e || typeof e !== 'object') return e
+type JsonRecord = Record<string, unknown>
+
+function extractEventTypeFromPayload(payload: unknown): string | undefined {
+  let parsed = payload
+  if (typeof payload === 'string') {
+    try {
+      parsed = JSON.parse(payload)
+    } catch {
+      return undefined
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return undefined
+  }
+  const rec = parsed as JsonRecord
+  const candidate = rec.event_type ?? rec.eventType ?? rec.type ?? rec.event
+  if (typeof candidate !== 'string') return undefined
+  const trimmed = candidate.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function normalizeEvent(raw: unknown): WebhookEvent {
+  if (!raw || typeof raw !== 'object') {
+    return raw as WebhookEvent
+  }
+  const e = raw as JsonRecord
+  const payload = e.payload as WebhookEvent['payload']
+  const rawType = e.event_type ?? e.eventType
+  const eventType =
+    typeof rawType === 'string' && rawType.trim().length > 0
+      ? rawType.trim()
+      : extractEventTypeFromPayload(payload)
+
+  const tenantId = String(e.tenant_id || e.tenantId || '')
+  const idempotencyKey = String(e.idempotency_key || e.idempotencyKey || '')
+  const createdAt = String(e.created_at || e.createdAt || '')
+
   return {
-    ...e,
-    tenant_id: e.tenant_id || e.tenantId,
-    idempotency_key: e.idempotency_key || e.idempotencyKey,
-    created_at: e.created_at || e.createdAt,
-    payload: e.payload,
+    ...(e as unknown as WebhookEvent),
+    id: String(e.id || ''),
+    tenant_id: tenantId,
+    tenantId,
+    idempotency_key: idempotencyKey,
+    idempotencyKey,
+    created_at: createdAt,
+    createdAt,
+    event_type: eventType ?? null,
+    eventType: eventType ?? null,
+    payload,
   }
 }
 
@@ -28,6 +69,7 @@ export interface EventQueryParams {
   created_after?: string
   created_before?: string
   q?: string
+  search?: string
 }
 
 export async function fetchEvents(params?: EventQueryParams): Promise<PaginatedList<WebhookEvent>> {
@@ -40,64 +82,47 @@ export async function fetchEvents(params?: EventQueryParams): Promise<PaginatedL
     if (params.idempotency_key) queryParams.idempotency_key = params.idempotency_key
     if (params.created_after) queryParams.created_after = params.created_after
     if (params.created_before) queryParams.created_before = params.created_before
-    if (params.q) queryParams.q = params.q
+    const queryText = params.q || params.search
+    if (queryText) queryParams.q = queryText
   }
 
-  const res = await apiClient.get<any>('/events', { params: queryParams })
-  let rawList: any[] = []
-  if (Array.isArray(res)) {
-    rawList = res
-  } else if (res && Array.isArray(res.data)) {
-    rawList = res.data
-  } else if (res && Array.isArray(res.events)) {
-    rawList = res.events
-  }
-
-  const normalizedItems = rawList.map(normalizeEvent)
-
-  let pagination: PaginationMeta
-  if (res && res.pagination && typeof res.pagination === 'object') {
-    pagination = {
-      page: Number(res.pagination.page) || 1,
-      pageSize: Number(res.pagination.pageSize) || 20,
-      totalRecords: Number(res.pagination.totalRecords) || 0,
-      totalPages: Number(res.pagination.totalPages) || 0,
-      hasNext: Boolean(res.pagination.hasNext),
-      hasPrev: Boolean(res.pagination.hasPrev),
-      ...(res.pagination.offset !== undefined ? { offset: Number(res.pagination.offset) } : {}),
-    }
-  } else {
-    const page = params?.page || 1
-    const pageSize = params?.pageSize || params?.limit || (normalizedItems.length > 0 ? normalizedItems.length : 20)
-    const totalRecords = normalizedItems.length
-    const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / pageSize)
-    pagination = {
-      page,
-      pageSize,
-      totalRecords,
-      totalPages,
-      hasNext: page < totalPages,
-      hasPrev: page > 1,
-    }
-  }
-
-  return createPaginatedList(normalizedItems, pagination)
+  const res = await apiClient.get<unknown>('/events', { params: queryParams })
+  return buildPaginatedList(res, normalizeEvent, params)
 }
 
 export async function fetchEventById(id: string): Promise<WebhookEvent> {
-  const res = await apiClient.get<WebhookEvent>(`/events/${id}`)
+  const res = await apiClient.get<unknown>(`/events/${id}`)
   return normalizeEvent(res)
 }
 
 export async function ingestEvent(input: IngestEventInput): Promise<IngestResult> {
-  const res = await apiClient.post<any>('/events', input.payload, {
+  const res = await apiClient.post<JsonRecord>('/events', input.payload, {
     headers: {
       'Idempotency-Key': input.idempotency_key,
     },
   })
+  const resolvedId =
+    typeof res?.eventId === 'string'
+      ? res.eventId
+      : typeof res?.id === 'string'
+        ? res.id
+        : undefined
   return {
     duplicate: Boolean(res?.duplicate),
     deliveriesEnqueued: typeof res?.deliveriesEnqueued === 'number' ? res.deliveriesEnqueued : 0,
-    eventId: res?.eventId || res?.id,
+    eventId: resolvedId,
+    id: typeof res?.id === 'string' ? res.id : resolvedId,
+    idempotencyKey:
+      typeof res?.idempotencyKey === 'string'
+        ? res.idempotencyKey
+        : typeof res?.idempotency_key === 'string'
+          ? res.idempotency_key
+          : undefined,
+    createdAt:
+      typeof res?.createdAt === 'string'
+        ? res.createdAt
+        : typeof res?.created_at === 'string'
+          ? res.created_at
+          : undefined,
   }
 }

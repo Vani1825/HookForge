@@ -5,12 +5,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": "^22.13.0 || ^24.0.0"
   },
   "scripts": {
     "dev": "npm run dev --prefix backend",
     "start": "npm run start --prefix backend",
+    "config:validate": "npm run config:validate --prefix backend",
     "test": "npm test --prefix backend",
+    "test:unit": "npm run test:unit --prefix backend",
+    "test:integration": "npm run test:integration --prefix backend",
     "test:watch": "npm run test:watch --prefix backend",
     "test:e2e": "npm run test:e2e --prefix backend",
     "lint": "npm run lint --prefix backend",

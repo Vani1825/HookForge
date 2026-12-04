@@ -23,7 +23,10 @@ import { circuitState } from '../../../src/domain/circuitState.js';
 import thresholdCircuitBreaker from '../../../src/services/resilience/thresholdCircuitBreaker.js';
 import randomGenerator from '../../../src/utils/random.js';
 
-// Mock repositories and circuit breaker for outcome handler tests
+// Mock database, repositories and circuit breaker for outcome handler tests
+vi.mock('../../../src/config/database.js', () => ({
+  transaction: vi.fn((fn) => fn(null)),
+}));
 vi.mock('../../../src/repositories/jdbc/deliveryRepository.js');
 vi.mock('../../../src/repositories/jdbc/endpointRepository.js');
 vi.mock('../../../src/services/resilience/thresholdCircuitBreaker.js');

@@ -15,9 +15,10 @@ import { useApp } from '../context/AppContext'
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate()
-  const { setMode } = useApp()
+  const { setMode, demoModeAllowed } = useApp()
 
   const handleTryDemo = () => {
+    if (!demoModeAllowed) return
     setMode('demo')
     navigate('/')
   }
@@ -37,14 +38,16 @@ export const LandingPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleTryDemo}
-            leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
-          >
-            Explore Demo
-          </Button>
+          {demoModeAllowed && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleTryDemo}
+              leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
+            >
+              Explore Demo
+            </Button>
+          )}
           <Link to="/login">
             <Button variant="outline" size="sm">
               Log In
@@ -81,14 +84,16 @@ export const LandingPage: React.FC = () => {
                 Create Your Workspace
               </Button>
             </Link>
-            <Button
-              variant="outline"
-              size="lg"
-              onClick={handleTryDemo}
-              leftIcon={<Sparkles className="w-4 h-4 text-[#5277D9]" />}
-            >
-              Interactive Sandbox Demo
-            </Button>
+            {demoModeAllowed && (
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={handleTryDemo}
+                leftIcon={<Sparkles className="w-4 h-4 text-[#5277D9]" />}
+              >
+                Interactive Sandbox Demo
+              </Button>
+            )}
           </div>
         </section>
 

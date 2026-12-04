@@ -8,6 +8,9 @@ import {
   poll,
   start,
   stop,
+  processDelivery,
+  getWorkerStatus,
+  resetWorkerPool,
   POLL_INTERVAL_MS,
   LEASE_REAPER_INTERVAL_MS,
 } from '../../../src/services/delivery/dispatcher.js';
@@ -285,6 +288,20 @@ describe('Dispatcher (Queue-Driven)', () => {
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
       expect(findDueEndpoints).toHaveBeenCalledTimes(3);
       stop();
+    });
+
+    it('should not increment processed/job counters when handleOutcome returns null (fencing rejection)', async () => {
+      resetWorkerPool();
+      const before = getWorkerStatus();
+      attemptExecutor.execute.mockResolvedValue({ outcome: 'SUCCESS', statusCode: 200, latencyMs: 10 });
+      handleOutcome.mockResolvedValue(null);
+
+      await processDelivery(mockDelivery1, mockEndpoint1);
+
+      const after = getWorkerStatus();
+      expect(after.totalProcessed).toBe(before.totalProcessed);
+      expect(after.successfulJobs).toBe(before.successfulJobs);
+      expect(after.failedJobs).toBe(before.failedJobs);
     });
   });
 });

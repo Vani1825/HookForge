@@ -18,6 +18,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { TableSkeleton, CardSkeleton } from '../components/ui/LoadingSkeleton'
 import { DeliveryDetailDrawer } from '../components/DeliveryDetailDrawer'
 import { formatRelativeTime, truncateId, formatStatusCode, formatRate } from '../utils/formatters'
+import { isDatabaseHealthy } from '../utils/healthStatus'
 import { useApp } from '../context/AppContext'
 import { formatErrorMessage } from '../api/client'
 import type { Delivery, Endpoint, OverviewMetrics, TimeSeriesDataPoint, StatusDistribution } from '../types'
@@ -74,10 +75,18 @@ export const DashboardPage: React.FC = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [service])
+  }, [service, checkHealth])
 
   useEffect(() => {
-    loadData()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadData()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadData, mode])
 
   const handleInspect = (del: Delivery) => {
@@ -518,8 +527,16 @@ export const DashboardPage: React.FC = () => {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[#64748B]">Database Connection</span>
-                <span className="font-semibold text-[#159B78]">
-                  {backendHealth.status === 'up' ? 'Connected (Healthy)' : 'Offline / Standalone'}
+                <span
+                  className={`font-semibold ${
+                    isDatabaseHealthy(backendHealth) ? 'text-[#159B78]' : 'text-[#E76B64]'
+                  }`}
+                >
+                  {isDatabaseHealthy(backendHealth)
+                    ? backendHealth.status === 'degraded'
+                      ? 'Connected (System Degraded)'
+                      : 'Connected (Healthy)'
+                    : 'Offline / Standalone'}
                 </span>
               </div>
             </div>

@@ -3,7 +3,7 @@
  * Immutable POJO representing an endpoint.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 import { circuitState } from '../circuitState.js';
 
 export const RETRY_STRATEGY = Object.freeze({
@@ -40,7 +40,7 @@ export function createEndpoint(data = {}) {
       : (data.retry_backoff_multiplier !== undefined ? Number(data.retry_backoff_multiplier) : 2.0);
 
   const endpoint = {
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     tenantId: data.tenantId,
     url: data.url,
     secret: data.secret,
@@ -90,6 +90,8 @@ export function toResponseDTO(endpoint) {
   const retryMaxDelayMs = endpoint.retryMaxDelayMs !== undefined ? endpoint.retryMaxDelayMs : 3600000;
   const retryBackoffMultiplier =
     endpoint.retryBackoffMultiplier !== undefined ? endpoint.retryBackoffMultiplier : 2.0;
+  const consecutiveFailures = endpoint.consecutiveFailures ?? 0;
+  const nextSeq = endpoint.nextSeq ?? 1;
 
   return {
     id: endpoint.id,
@@ -99,10 +101,10 @@ export function toResponseDTO(endpoint) {
     rate_limit_rps: endpoint.rateLimitRps,
     circuitState: circuit,
     circuit_state: circuit,
-    consecutiveFailures: endpoint.consecutiveFailures,
-    consecutive_failures: endpoint.consecutiveFailures,
-    nextSeq: endpoint.nextSeq,
-    next_seq: endpoint.nextSeq,
+    consecutiveFailures,
+    consecutive_failures: consecutiveFailures,
+    nextSeq,
+    next_seq: nextSeq,
     retryStrategy,
     retry_strategy: retryStrategy,
     retryMaxAttempts,

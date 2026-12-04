@@ -3,12 +3,12 @@
  * Immutable POJO representing a delivery.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 import { deliveryState } from '../deliveryState.js';
 
 export function createDelivery(data = {}) {
   return Object.freeze({
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     eventId: data.eventId,
     endpointId: data.endpointId,
     endpointUrl: data.endpointUrl || null,

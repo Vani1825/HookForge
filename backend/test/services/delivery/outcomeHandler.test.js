@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { handleOutcome } from '../../../src/services/delivery/outcomeHandler.js';
 import deliveryRepository from '../../../src/repositories/jdbc/deliveryRepository.js';
-import { saveCircuit } from '../../../src/repositories/jdbc/endpointRepository.js';
+import { saveCircuit, deactivate } from '../../../src/repositories/jdbc/endpointRepository.js';
 import { deliveryOutcome } from '../../../src/domain/deliveryOutcome.js';
 import { deliveryState } from '../../../src/domain/deliveryState.js';
 import { circuitState } from '../../../src/domain/circuitState.js';
@@ -13,6 +13,9 @@ import exponentialJitterRetryPolicy from '../../../src/services/resilience/expon
 import thresholdCircuitBreaker from '../../../src/services/resilience/thresholdCircuitBreaker.js';
 
 // Mock dependencies
+vi.mock('../../../src/config/database.js', () => ({
+  transaction: vi.fn((fn) => fn(null)),
+}));
 vi.mock('../../../src/repositories/jdbc/deliveryRepository.js');
 vi.mock('../../../src/repositories/jdbc/endpointRepository.js');
 vi.mock('../../../src/services/resilience/exponentialJitterRetryPolicy.js');
@@ -114,12 +117,13 @@ describe('OutcomeHandler', () => {
       });
     });
 
-    it('should reject stale worker and return null if markTerminal fails', async () => {
+    it('should reject stale worker and return null without recording attempt if markTerminal fails', async () => {
       deliveryRepository.markTerminal.mockResolvedValue(null);
 
       const result = await handleOutcome(mockDelivery, deliveryOutcome.SUCCESS, mockAttempt, mockEndpoint);
 
       expect(result).toBeNull();
+      expect(deliveryRepository.recordAttempt).not.toHaveBeenCalled();
       expect(thresholdCircuitBreaker.recordResult).not.toHaveBeenCalled();
       expect(saveCircuit).not.toHaveBeenCalled();
     });
@@ -149,7 +153,7 @@ describe('OutcomeHandler', () => {
   });
 
   describe('handleOutcome with ENDPOINT_GONE', () => {
-    it('should mark delivery as DEAD with combined attempt increment', async () => {
+    it('should mark delivery as DEAD, deactivate endpoint, and record attempt when lease fencing succeeds', async () => {
       exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(null);
       thresholdCircuitBreaker.recordResult.mockResolvedValue(null);
 
@@ -161,14 +165,18 @@ describe('OutcomeHandler', () => {
         deliveryState.DEAD,
         { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
       );
+      expect(deliveryRepository.recordAttempt).toHaveBeenCalledTimes(1);
+      expect(deactivate).toHaveBeenCalledWith('endpoint-1');
     });
 
-    it('should reject stale worker and return null on ENDPOINT_GONE if markTerminal returns null', async () => {
+    it('should reject stale worker on ENDPOINT_GONE without recording attempt or deactivating endpoint', async () => {
       deliveryRepository.markTerminal.mockResolvedValue(null);
 
       const result = await handleOutcome(mockDelivery, deliveryOutcome.ENDPOINT_GONE, mockAttempt, mockEndpoint);
 
       expect(result).toBeNull();
+      expect(deliveryRepository.recordAttempt).not.toHaveBeenCalled();
+      expect(deactivate).not.toHaveBeenCalled();
       expect(thresholdCircuitBreaker.recordResult).not.toHaveBeenCalled();
     });
   });
@@ -190,13 +198,14 @@ describe('OutcomeHandler', () => {
       );
     });
 
-    it('should reject stale worker and return null if releaseLease returns null', async () => {
+    it('should reject stale worker and return null without recording attempt if releaseLease returns null', async () => {
       exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(5000);
       deliveryRepository.releaseLease.mockResolvedValue(null);
 
       const result = await handleOutcome(mockDelivery, deliveryOutcome.RETRY, mockAttempt, mockEndpoint);
 
       expect(result).toBeNull();
+      expect(deliveryRepository.recordAttempt).not.toHaveBeenCalled();
       expect(thresholdCircuitBreaker.recordResult).not.toHaveBeenCalled();
     });
 
@@ -230,6 +239,62 @@ describe('OutcomeHandler', () => {
         'Retryable failure',
         { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
       );
+    });
+
+    it('should honor numeric Retry-After header when larger than policy delay', async () => {
+      exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(100);
+      thresholdCircuitBreaker.recordResult.mockResolvedValue(null);
+      const fixedNow = 1_700_000_000_000;
+      const fixedClock = { now: () => fixedNow };
+
+      await handleOutcome(
+        mockDelivery,
+        deliveryOutcome.RATE_LIMITED,
+        { ...mockAttempt, statusCode: 429, responseHeaders: { 'Retry-After': '15' } },
+        mockEndpoint,
+        null,
+        fixedClock
+      );
+
+      expect(deliveryRepository.releaseLease).toHaveBeenCalledWith(
+        'delivery-1',
+        deliveryState.RETRYING,
+        new Date(fixedNow + 15000).toISOString(),
+        'Retryable failure',
+        { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
+      );
+    });
+
+    it('should honor HTTP-date Retry-After header and cap to max delay', async () => {
+      const config = (await import('../../../src/config/index.js')).default;
+      const originalMaxDelay = config.retry.maxDelayMs;
+      config.retry.maxDelayMs = 10000;
+      exponentialJitterRetryPolicy.nextDelay.mockResolvedValue(100);
+      thresholdCircuitBreaker.recordResult.mockResolvedValue(null);
+      const fixedNow = 1_700_000_000_000;
+      const fixedClock = { now: () => fixedNow };
+      const retryDate = new Date(fixedNow + 30000).toUTCString();
+
+      try {
+        await handleOutcome(
+          mockDelivery,
+          deliveryOutcome.RATE_LIMITED,
+          { ...mockAttempt, statusCode: 429, responseHeaders: { 'retry-after': retryDate } },
+          mockEndpoint,
+          null,
+          fixedClock
+        );
+
+        expect(deliveryRepository.releaseLease).toHaveBeenCalledWith(
+          'delivery-1',
+          deliveryState.RETRYING,
+          new Date(fixedNow + 10000).toISOString(),
+          'Retryable failure',
+          { incrementAttempt: true, requireInFlight: true, expectedAttemptCount: 0 }
+        );
+      } finally {
+        config.retry.maxDelayMs = originalMaxDelay;
+      }
     });
   });
 

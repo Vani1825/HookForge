@@ -6,7 +6,11 @@
 import { query } from '../../config/database.js';
 import config from '../../config/index.js';
 import logger from '../../utils/logger.js';
-import { defaultTenantKeyCache } from '../../services/tenant/tenantKeyCache.js';
+import {
+  defaultTenantKeyCache,
+  sharedTenantKeyCache,
+} from '../../services/tenant/tenantKeyCache.js';
+import { isRedisCommandReady } from '../../config/redis.js';
 
 let activeCache = defaultTenantKeyCache;
 
@@ -33,10 +37,25 @@ export function clearCache() {
  * @returns {boolean}
  */
 export function invalidateCache(apiKeyHash) {
+  let removed = false;
   if (activeCache) {
-    return activeCache.invalidate(apiKeyHash);
+    removed = activeCache.invalidate(apiKeyHash) || removed;
   }
-  return false;
+  if (isRedisCommandReady()) {
+    sharedTenantKeyCache.invalidate(apiKeyHash).catch(() => {});
+  }
+  return removed;
+}
+
+export async function invalidateCacheAsync(apiKeyHash) {
+  let removed = false;
+  if (activeCache) {
+    removed = activeCache.invalidate(apiKeyHash) || removed;
+  }
+  if (isRedisCommandReady()) {
+    removed = (await sharedTenantKeyCache.invalidate(apiKeyHash)) || removed;
+  }
+  return removed;
 }
 
 /**
@@ -94,6 +113,16 @@ export async function findByApiKeyHash(apiKeyHash) {
 
   if (!isCacheEnabled) {
     return await fetchFromDb();
+  }
+
+  // Prefer shared Redis cache when Redis is ready so multiple replicas share
+  // auth state and observe invalidations synchronously; fall back to local
+  // TenantKeyCache only when Redis is disabled or unavailable.
+  if (activeCache === defaultTenantKeyCache && isRedisCommandReady()) {
+    return await sharedTenantKeyCache.getOrFetch(apiKeyHash, fetchFromDb, {
+      cacheValuePredicate: (tenant) => Boolean(tenant && tenant.id),
+      fallbackCache: activeCache,
+    });
   }
 
   return await activeCache.getOrFetch(apiKeyHash, fetchFromDb);
@@ -156,6 +185,7 @@ export default {
   findFirst,
   clearCache,
   invalidateCache,
+  invalidateCacheAsync,
   getCacheStats,
   setCache,
 };

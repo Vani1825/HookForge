@@ -11,8 +11,35 @@ import { requirePermission, PERMISSIONS, enforceTenantIsolation } from '../middl
 import eventIngestService from '../services/ingest/eventIngestService.js';
 import eventRepository from '../repositories/jdbc/eventRepository.js';
 import deliveryService from '../services/delivery/deliveryService.js';
+import { extractEventType } from '../utils/eventType.js';
 
 const router = express.Router();
+
+function formatEventResponse(e) {
+  let parsedPayload = e.payloadJson;
+  try {
+    if (typeof e.payloadJson === 'string') {
+      parsedPayload = JSON.parse(e.payloadJson);
+    }
+  } catch {
+    parsedPayload = e.payloadJson;
+  }
+
+  const eventType = extractEventType(parsedPayload);
+
+  return {
+    id: e.id,
+    tenantId: e.tenantId,
+    tenant_id: e.tenantId,
+    eventType,
+    event_type: eventType,
+    payload: parsedPayload,
+    idempotencyKey: e.idempotencyKey,
+    idempotency_key: e.idempotencyKey,
+    createdAt: e.createdAt,
+    created_at: e.createdAt,
+  };
+}
 
 /**
  * POST /events
@@ -96,6 +123,7 @@ router.post(
  */
 router.get(
   '/:id/deliveries',
+  apiKeyAuth,
   enforceTenantIsolation,
   requirePermission(PERMISSIONS.ENDPOINTS_READ),
   param('id').isUUID().withMessage('Invalid event ID'),
@@ -103,7 +131,11 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+          errors: errors.array(),
+        });
       }
 
       const eventId = req.params.id;
@@ -268,27 +300,7 @@ router.get(
         ...(isOffset ? { offset } : {}),
       };
 
-      const formattedEvents = result.events.map((e) => {
-        let parsedPayload = e.payloadJson;
-        try {
-          if (typeof e.payloadJson === 'string') {
-            parsedPayload = JSON.parse(e.payloadJson);
-          }
-        } catch {
-          parsedPayload = e.payloadJson;
-        }
-
-        return {
-          id: e.id,
-          tenantId: e.tenantId,
-          tenant_id: e.tenantId,
-          payload: parsedPayload,
-          idempotencyKey: e.idempotencyKey,
-          idempotency_key: e.idempotencyKey,
-          createdAt: e.createdAt,
-          created_at: e.createdAt,
-        };
-      });
+      const formattedEvents = result.events.map(formatEventResponse);
 
       res.json({
         data: formattedEvents,
@@ -315,7 +327,11 @@ router.get(
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: errors.array().map((e) => e.msg).join(', '),
+          errors: errors.array(),
+        });
       }
 
       const tenantId = req[TENANT_ID_ATTRIBUTE] || req.tenantId;
@@ -328,25 +344,7 @@ router.get(
         });
       }
 
-      let parsedPayload = event.payloadJson;
-      try {
-        if (typeof event.payloadJson === 'string') {
-          parsedPayload = JSON.parse(event.payloadJson);
-        }
-      } catch {
-        parsedPayload = event.payloadJson;
-      }
-
-      res.json({
-        id: event.id,
-        tenantId: event.tenantId,
-        tenant_id: event.tenantId,
-        payload: parsedPayload,
-        idempotencyKey: event.idempotencyKey,
-        idempotency_key: event.idempotencyKey,
-        createdAt: event.createdAt,
-        created_at: event.createdAt,
-      });
+      res.json(formatEventResponse(event));
     } catch (error) {
       next(error);
     }

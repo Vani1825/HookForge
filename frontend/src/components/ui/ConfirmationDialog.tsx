@@ -48,11 +48,19 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   const isLoading = externalIsLoading !== undefined ? externalIsLoading : internalLoading
   const error = externalError !== undefined ? externalError : internalError
 
-  // Reset internal state when dialog opens or closes
+  // Reset internal state when dialog closes
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) return
+    let isMounted = true
+    const reset = async () => {
+      await Promise.resolve()
+      if (!isMounted) return
       setInternalLoading(false)
       setInternalError(null)
+    }
+    void reset()
+    return () => {
+      isMounted = false
     }
   }, [isOpen])
 

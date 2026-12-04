@@ -24,16 +24,26 @@ describe('Redis Configuration & Lifecycle', () => {
   });
 
   describe('calculateRetryDelay', () => {
-    it('returns exponential backoff delay capped at 3000ms', () => {
-      expect(calculateRetryDelay(1)).toBe(150);
-      expect(calculateRetryDelay(5)).toBe(750);
-      expect(calculateRetryDelay(10)).toBe(1500);
-      expect(calculateRetryDelay(30)).toBeNull(); // Exceeds max retries
+    it('uses exponential backoff with jitter capped at reconnectMaxDelayMs', () => {
+      // With randomFn=1.0 -> full upper envelope of equal jitter (exact exponential cap)
+      expect(calculateRetryDelay(1, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(150);
+      expect(calculateRetryDelay(2, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(300);
+      expect(calculateRetryDelay(5, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(2400);
+      expect(calculateRetryDelay(10, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 1 })).toBe(30000);
+
+      // Equal jitter floor at 0.5x (clamped >= 50ms)
+      expect(calculateRetryDelay(5, { baseDelayMs: 150, maxDelayMs: 30000, randomFn: () => 0 })).toBe(1200);
     });
 
-    it('returns null when retry attempts exceed maximum threshold', () => {
-      expect(calculateRetryDelay(11)).toBeNull();
-      expect(calculateRetryDelay(100)).toBeNull();
+    it('keeps recovering during extended outages without stopping at 10 attempts, but stops on shutdown', () => {
+      const attempt11 = calculateRetryDelay(11, { baseDelayMs: 150, maxDelayMs: 30000 });
+      const attempt100 = calculateRetryDelay(100, { baseDelayMs: 150, maxDelayMs: 30000 });
+      expect(attempt11).toBeGreaterThanOrEqual(15000);
+      expect(attempt11).toBeLessThanOrEqual(30000);
+      expect(attempt100).toBeGreaterThanOrEqual(15000);
+      expect(attempt100).toBeLessThanOrEqual(30000);
+
+      expect(calculateRetryDelay(1, { closed: true })).toBeNull();
     });
   });
 
@@ -50,6 +60,21 @@ describe('Redis Configuration & Lifecycle', () => {
       const sanitized = sanitizeRedisOptions(opts);
       expect(sanitized.url).toContain('[REDACTED]@[REDACTED]');
       expect(sanitized.url).not.toContain('myPassword123');
+    });
+
+    it('redacts password-only redis URLs and error messages without leaking secrets', async () => {
+      const { sanitizeRedisErrorMessage } = await import('../../src/config/redis.js');
+      const opts = { url: 'redis://:secretOnlyPass@redis.prod:6379/0' };
+      const sanitized = sanitizeRedisOptions(opts);
+      expect(sanitized.url).not.toContain('secretOnlyPass');
+
+      const safeErr = sanitizeRedisErrorMessage(
+        'Failed connecting to rediss://:secretOnlyPass@redis.prod:6379 with password=topSecret'
+      );
+      expect(safeErr).not.toContain('secretOnlyPass');
+      expect(safeErr).not.toContain('topSecret');
+      expect(safeErr).toContain('rediss://[REDACTED]@');
+      expect(safeErr).toContain('password=[REDACTED]');
     });
   });
 
@@ -140,9 +165,11 @@ describe('Redis Configuration & Lifecycle', () => {
       }
     });
 
-    it('gracefully returns false on connection error without crashing', async () => {
+    it('gracefully returns false on connection error outside production', async () => {
       const originalEnabled = config.redis.enabled;
+      const originalNodeEnv = config.nodeEnv;
       config.redis.enabled = true;
+      config.nodeEnv = 'development';
       try {
         const mockClient = {
           status: 'wait',
@@ -157,6 +184,27 @@ describe('Redis Configuration & Lifecycle', () => {
         expect(result).toBe(false);
       } finally {
         config.redis.enabled = originalEnabled;
+        config.nodeEnv = originalNodeEnv;
+      }
+    });
+
+    it('fails startup when configured Redis is unavailable in production', async () => {
+      const originalEnabled = config.redis.enabled;
+      const originalNodeEnv = config.nodeEnv;
+      config.redis.enabled = true;
+      config.nodeEnv = 'production';
+      setRedisClientForTesting({
+        status: 'wait',
+        connect: vi.fn().mockRejectedValue(new Error('Connection timed out')),
+        ping: vi.fn(),
+        disconnect: vi.fn(),
+      });
+
+      try {
+        await expect(initRedis()).rejects.toThrow('Redis is required but unavailable in production');
+      } finally {
+        config.redis.enabled = originalEnabled;
+        config.nodeEnv = originalNodeEnv;
       }
     });
   });

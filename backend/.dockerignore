@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+node_modules
+coverage
+dist
+test
+benchmark
+verification
+*.log
+*.pem
+*.key
+*.p12
+*.pfx

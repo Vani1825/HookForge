@@ -24,7 +24,14 @@ import { ScheduleDeliveryModal } from '../components/ScheduleDeliveryModal'
 import { CancelScheduledModal } from '../components/CancelScheduledModal'
 import { useApp } from '../context/AppContext'
 import { formatErrorMessage } from '../api/client'
-import { formatDateTime, formatRelativeTime, truncateId, copyToClipboard } from '../utils/formatters'
+import {
+  formatDateTime,
+  formatRelativeTime,
+  truncateId,
+  copyToClipboard,
+  isLocalDateRangeInvalid,
+  toLocalDateBoundaryIso,
+} from '../utils/formatters'
 import type { Delivery, Endpoint, PaginationMeta } from '../types'
 
 export const ScheduledDeliveriesPage: React.FC = () => {
@@ -50,6 +57,10 @@ export const ScheduledDeliveriesPage: React.FC = () => {
   // Filter state
   const [searchQuery, setSearchQuery] = useState('')
   const [endpointFilter, setEndpointFilter] = useState('')
+  const [fromFilter, setFromFilter] = useState('')
+  const [toFilter, setToFilter] = useState('')
+
+  const isDateRangeInvalid = isLocalDateRangeInvalid(fromFilter, toFilter)
 
   // Modals & Drawers
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false)
@@ -73,8 +84,14 @@ export const ScheduledDeliveriesPage: React.FC = () => {
       filters = {
         endpoint_id: endpointFilter,
         q: searchQuery,
+        from: fromFilter,
+        to: toFilter,
       }
     ) => {
+      if (isLocalDateRangeInvalid(filters.from || '', filters.to || '')) {
+        return
+      }
+
       const reqId = ++latestRequestIdRef.current
       setIsLoading(true)
       setError(null)
@@ -90,6 +107,14 @@ export const ScheduledDeliveriesPage: React.FC = () => {
         }
         if (filters.q?.trim()) {
           queryParams.q = filters.q.trim()
+        }
+        const afterIso = toLocalDateBoundaryIso(filters.from || '', 'start')
+        if (afterIso) {
+          queryParams.from = afterIso
+        }
+        const beforeIso = toLocalDateBoundaryIso(filters.to || '', 'end')
+        if (beforeIso) {
+          queryParams.to = beforeIso
         }
 
         const res = await service.getScheduledDeliveries(queryParams)
@@ -110,34 +135,49 @@ export const ScheduledDeliveriesPage: React.FC = () => {
         }
       }
     },
-    [service, page, pageSize, endpointFilter, searchQuery]
+    [service, page, pageSize, endpointFilter, searchQuery, fromFilter, toFilter]
   )
 
   useEffect(() => {
-    loadScheduledDeliveries(page, pageSize)
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadScheduledDeliveries(page, pageSize)
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadScheduledDeliveries, mode, page, pageSize])
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage)
-    loadScheduledDeliveries(newPage, pageSize)
   }
 
   const handlePageSizeChange = (newPageSize: number) => {
     setPageSize(newPageSize)
     setPage(1)
-    loadScheduledDeliveries(1, newPageSize)
   }
 
-  const handleFilterUpdate = (updates: { endpoint_id?: string; q?: string }) => {
+  const handleFilterUpdate = (updates: {
+    endpoint_id?: string
+    q?: string
+    from?: string
+    to?: string
+  }) => {
     const updated = {
       endpoint_id: updates.endpoint_id !== undefined ? updates.endpoint_id : endpointFilter,
       q: updates.q !== undefined ? updates.q : searchQuery,
+      from: updates.from !== undefined ? updates.from : fromFilter,
+      to: updates.to !== undefined ? updates.to : toFilter,
     }
     if (updates.endpoint_id !== undefined) setEndpointFilter(updates.endpoint_id)
     if (updates.q !== undefined) setSearchQuery(updates.q)
+    if (updates.from !== undefined) setFromFilter(updates.from)
+    if (updates.to !== undefined) setToFilter(updates.to)
 
     setPage(1)
-    loadScheduledDeliveries(1, pageSize, updated)
+    void loadScheduledDeliveries(1, pageSize, updated)
   }
 
   const handleCopy = async (id: string, e: React.MouseEvent) => {
@@ -208,7 +248,7 @@ export const ScheduledDeliveriesPage: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
           <div className="flex items-center gap-1.5 text-xs text-[#64748B] font-semibold">
             <Filter className="w-3.5 h-3.5" />
             <span>Endpoint:</span>
@@ -226,7 +266,32 @@ export const ScheduledDeliveriesPage: React.FC = () => {
               ))}
             </select>
           </div>
+          <div className="flex items-center gap-1.5 text-xs text-[#64748B] font-semibold">
+            <span>From:</span>
+            <input
+              type="date"
+              value={fromFilter}
+              onChange={(e) => handleFilterUpdate({ from: e.target.value })}
+              aria-label="Filter scheduled deliveries from date"
+              className="text-xs bg-[#F7F6F2] border border-[#E7E8EC] rounded-lg px-2 py-1.5 text-[#202938] focus:outline-none focus:ring-1 focus:ring-[#5277D9]"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-[#64748B] font-semibold">
+            <span>To:</span>
+            <input
+              type="date"
+              value={toFilter}
+              onChange={(e) => handleFilterUpdate({ to: e.target.value })}
+              aria-label="Filter scheduled deliveries to date"
+              className="text-xs bg-[#F7F6F2] border border-[#E7E8EC] rounded-lg px-2 py-1.5 text-[#202938] focus:outline-none focus:ring-1 focus:ring-[#5277D9]"
+            />
+          </div>
         </div>
+        {isDateRangeInvalid && (
+          <p className="text-xs text-[#E76B64] w-full">
+            Start date cannot be later than end date.
+          </p>
+        )}
       </Card>
 
       {/* Scheduled Deliveries Table */}

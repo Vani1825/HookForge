@@ -63,6 +63,17 @@ describe('Prometheus metric registration', () => {
       'hookforge_queue_processing_rate_per_second',
       'hookforge_queue_average_waiting_time_seconds',
       'hookforge_queue_oldest_pending_age_seconds',
+      'hookforge_queue_metrics_available',
+      'hookforge_dependency_up',
+      'hookforge_worker_utilization_ratio',
+      'hookforge_db_pool_total',
+      'hookforge_db_pool_idle',
+      'hookforge_db_pool_waiting',
+      'hookforge_db_advisory_lock_wait_duration_seconds',
+      'hookforge_queue_reservation_failures_total',
+      'hookforge_redis_reconnections_total',
+      'hookforge_rate_limit_rejections_total',
+      'hookforge_dlq_replay_duration_seconds',
     ];
 
     for (const metric of expectedMetrics) {
@@ -217,6 +228,17 @@ describe('Delivery metrics recording', () => {
 
 // ─── 4. Worker & Queue Gauge Updates ─────────────────────────────────────────
 describe('Worker and queue gauge updates', () => {
+  it('records static dependency state and permits disabled Redis to be absent', async () => {
+    const { updateDependencyGauge, removeDependencyGauge, dependencyUp } = prometheusModule;
+    updateDependencyGauge('postgres', false);
+    updateDependencyGauge('redis', true);
+    expect((await dependencyUp.get()).values).toEqual(expect.arrayContaining([
+      expect.objectContaining({ labels: { dependency: 'postgres' }, value: 0 }),
+      expect.objectContaining({ labels: { dependency: 'redis' }, value: 1 }),
+    ]));
+    removeDependencyGauge('redis');
+    expect((await dependencyUp.get()).values.some((value) => value.labels.dependency === 'redis')).toBe(false);
+  });
   it('updateWorkerGauges sets all worker gauges correctly', async () => {
     const {
       updateWorkerGauges,
@@ -248,6 +270,52 @@ describe('Worker and queue gauge updates', () => {
     expect((await workerCurrentlyProcessing.get()).values[0].value).toBe(5);
     expect((await workerAvailableSlots.get()).values[0].value).toBe(45);
     expect((await workerUptimeSeconds.get()).values[0].value).toBe(300);
+    expect((await prometheusModule.workerUtilizationRatio.get()).values[0].value).toBe(1);
+  });
+
+  it('updateDbPoolGauges and Step 3 operational helpers record low-cardinality metrics safely', async () => {
+    const {
+      updateDbPoolGauges,
+      dbPoolTotal,
+      dbPoolIdle,
+      dbPoolWaiting,
+      queueReservationFailuresTotal,
+      rateLimitRejectionsTotal,
+      redisReconnectionsTotal,
+      dlqReplayDurationSeconds,
+      dbAdvisoryLockWaitDurationSeconds,
+      register,
+    } = prometheusModule;
+    const {
+      recordAdvisoryLockWait,
+      recordQueueReservationFailure,
+      recordRedisReconnection,
+      recordRateLimitRejection,
+      recordDlqReplayDuration,
+    } = deliveryMetricsModule;
+
+    updateDbPoolGauges({ totalCount: 10, idleCount: 7, waitingCount: 1 });
+    expect((await dbPoolTotal.get()).values[0].value).toBe(10);
+    expect((await dbPoolIdle.get()).values[0].value).toBe(7);
+    expect((await dbPoolWaiting.get()).values[0].value).toBe(1);
+
+    recordAdvisoryLockWait('hf_bp_tenant', 0.004);
+    recordQueueReservationFailure('tenant', 'capacity_exceeded');
+    recordRedisReconnection();
+    recordRateLimitRejection('endpoint');
+    recordDlqReplayDuration(0.125, 'success');
+
+    const metricsOut = await register.metrics();
+    expect(metricsOut).toContain('hookforge_db_advisory_lock_wait_duration_seconds_count{scope="hf_bp_tenant"} 1');
+    expect(metricsOut).toContain('hookforge_queue_reservation_failures_total{scope="tenant",reason="capacity_exceeded"} 1');
+    expect(metricsOut).toContain('hookforge_redis_reconnections_total 1');
+    expect(metricsOut).toContain('hookforge_rate_limit_rejections_total{scope="endpoint"} 1');
+    expect(metricsOut).toContain('hookforge_dlq_replay_duration_seconds_count{status="success"} 1');
+    expect((await queueReservationFailuresTotal.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await rateLimitRejectionsTotal.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await redisReconnectionsTotal.get()).values[0].value).toBeGreaterThanOrEqual(1);
+    expect((await dlqReplayDurationSeconds.get()).values.length).toBeGreaterThanOrEqual(1);
+    expect((await dbAdvisoryLockWaitDurationSeconds.get()).values.length).toBeGreaterThanOrEqual(1);
   });
 
   it('updateWorkerGauges sets status to 0.5 for stale worker', async () => {
@@ -385,31 +453,35 @@ describe('GET /metrics/prometheus endpoint security', () => {
   let app;
 
   beforeEach(async () => {
-    // Build a minimal metrics-router app to test authentication behaviour.
-    //
-    // NOTE: The existing auth.js middleware intentionally allows unauthenticated
-    // requests to /metrics/* to reach the route (falling back to default dev
-    // tenant when no API key is provided). This is by design for the existing
-    // JSON metrics endpoints. The /metrics/prometheus route re-uses apiKeyAuth
-    // which exhibits the same behaviour.  An explicit, invalid API key DOES get
-    // rejected with 401. We test that invalid credentials are blocked.
     vi.mock('../../src/repositories/jdbc/tenantRepository.js', () => ({
       default: {
-        findByApiKeyHash: vi.fn().mockResolvedValue(null), // no matching tenant
-        findFirst: vi.fn().mockResolvedValue(null),         // no dev tenant fallback
+        findByApiKeyHash: vi.fn(),
+        findFirst: vi.fn(),
       },
     }));
     vi.mock('../../src/repositories/jdbc/apiKeyRepository.js', () => ({
       default: {
-        findActiveByKeyHash: vi.fn().mockResolvedValue(null), // no rotated key either
+        findActiveByKeyHash: vi.fn(),
+        findByKeyHash: vi.fn(),
       },
     }));
     vi.mock('../../src/services/rateLimit/rateLimitStore.js', () => ({
       defaultRateLimitStore: {
-        get: vi.fn().mockResolvedValue({ allowed: true }),
-        consume: vi.fn().mockResolvedValue({ allowed: true }),
+        get: vi.fn(),
+        consume: vi.fn(),
       },
     }));
+
+    const tenantRepo = (await import('../../src/repositories/jdbc/tenantRepository.js')).default;
+    const apiKeyRepo = (await import('../../src/repositories/jdbc/apiKeyRepository.js')).default;
+    const { defaultRateLimitStore } = await import('../../src/services/rateLimit/rateLimitStore.js');
+
+    tenantRepo.findByApiKeyHash.mockResolvedValue(null);
+    tenantRepo.findFirst.mockResolvedValue(null);
+    apiKeyRepo.findActiveByKeyHash.mockResolvedValue(null);
+    apiKeyRepo.findByKeyHash.mockResolvedValue(null);
+    defaultRateLimitStore.get.mockResolvedValue({ allowed: true });
+    defaultRateLimitStore.consume.mockResolvedValue({ allowed: true });
 
     app = express();
     app.use(express.json());
@@ -418,7 +490,7 @@ describe('GET /metrics/prometheus endpoint security', () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
   });
 
   it('should return 401 when an invalid API key is provided to /metrics/prometheus', async () => {
@@ -429,17 +501,9 @@ describe('GET /metrics/prometheus endpoint security', () => {
     expect([401, 403]).toContain(response.status);
   });
 
-  it('should NOT expose /metrics/prometheus without authentication in production', () => {
-    // Design-level assertion: the /metrics/prometheus route is wrapped with
-    // apiKeyAuth middleware. Without a valid key the route either returns 401
-    // (rejected Bearer token) or falls through to the router which defaults to
-    // the dev tenant when no key is present at all — both behaviours are
-    // acceptable and controlled. What matters is that raw Prometheus text is
-    // never served to arbitrary unauthenticated internet traffic; that
-    // guarantee is provided by the Docker network: Prometheus scrapes
-    // /actuator/prometheus (no auth required but Docker-network-only), while
-    // /metrics/prometheus requires a valid API key from outside the network.
-    expect(true).toBe(true); // documented design assertion
+  it('should reject unauthenticated requests to /metrics/prometheus with 401', async () => {
+    const response = await request(app).get('/metrics/prometheus');
+    expect(response.status).toBe(401);
   });
 });
 
@@ -456,6 +520,14 @@ describe('Monitoring configuration files', () => {
     const content = fs.readFileSync(prometheusConfig, 'utf8');
     expect(content).toContain('hookforge');
     expect(content).toContain('/actuator/prometheus');
+  });
+
+  it('loads operational alert rules', () => {
+    const content = fs.readFileSync(path.join(MONITORING_DIR, 'prometheus', 'prometheus.yml'), 'utf8');
+    expect(content).toContain('alerts/*.yml');
+    const rules = fs.readFileSync(path.join(MONITORING_DIR, 'prometheus', 'alerts', 'hookforge.yml'), 'utf8');
+    expect(rules).toContain('HookForgePostgresUnavailable');
+    expect(rules).toContain('HookForgeDeadLetterGrowth');
   });
 
   it('monitoring/grafana/provisioning/datasources/prometheus.yml should exist', () => {
@@ -505,5 +577,107 @@ describe('Monitoring configuration files', () => {
     expect(dashboard).toHaveProperty('panels');
     expect(Array.isArray(dashboard.panels)).toBe(true);
     expect(dashboard.panels.length).toBeGreaterThan(0);
+  });
+});
+
+// ─── 8. Actuator access control & restriction ─────────────────────────────────
+describe('Actuator access control (actuatorAuth)', () => {
+  it('allows private Docker/RFC1918 and loopback IPs without forwarding headers in production', async () => {
+    const { actuatorAuth, isPrivateOrLoopbackIp } = await import(
+      '../../src/middleware/actuatorAuth.js'
+    );
+    expect(isPrivateOrLoopbackIp('127.0.0.1')).toBe(true);
+    expect(isPrivateOrLoopbackIp('::1')).toBe(true);
+    expect(isPrivateOrLoopbackIp('::ffff:172.18.0.3')).toBe(true);
+    expect(isPrivateOrLoopbackIp('10.0.1.5')).toBe(true);
+    expect(isPrivateOrLoopbackIp('192.168.1.20')).toBe(true);
+    expect(isPrivateOrLoopbackIp('169.254.169.254')).toBe(false);
+    expect(isPrivateOrLoopbackIp('203.0.113.10')).toBe(false);
+
+    const mw = actuatorAuth({
+      getConfig: () => ({ nodeEnv: 'production', actuator: { token: null, allowPublic: false } }),
+    });
+    const req = {
+      path: '/prometheus',
+      headers: {},
+      ip: '172.18.0.4',
+      socket: { remoteAddress: '172.18.0.4' },
+    };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const next = vi.fn();
+
+    await mw(req, res, next);
+    expect(next).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('blocks public IPs, metadata IPs, and proxied X-Forwarded-For requests in production when no token is configured', async () => {
+    const { actuatorAuth } = await import('../../src/middleware/actuatorAuth.js');
+    const mw = actuatorAuth({
+      getConfig: () => ({ nodeEnv: 'production', actuator: { token: null, allowPublic: false } }),
+    });
+
+    for (const reqCase of [
+      { path: '/prometheus', headers: {}, ip: '203.0.113.10', socket: { remoteAddress: '203.0.113.10' } },
+      { path: '/', headers: {}, ip: '169.254.169.254', socket: { remoteAddress: '169.254.169.254' } },
+      {
+        path: '/prometheus',
+        headers: { 'x-forwarded-for': '203.0.113.10' },
+        ip: '172.18.0.4',
+        socket: { remoteAddress: '172.18.0.4' },
+      },
+    ]) {
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+      const next = vi.fn();
+      await mw(reqCase, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
+  it('requires valid ACTUATOR_TOKEN when configured and leaves /actuator/health open', async () => {
+    const { actuatorAuth } = await import('../../src/middleware/actuatorAuth.js');
+    const mw = actuatorAuth({
+      getConfig: () => ({
+        nodeEnv: 'production',
+        actuator: { token: 'super-secret-scrape-token', allowPublic: false },
+      }),
+    });
+
+    // Missing token -> 401
+    const resMissing = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextMissing = vi.fn();
+    await mw(
+      { path: '/prometheus', headers: {}, ip: '172.18.0.4', socket: { remoteAddress: '172.18.0.4' } },
+      resMissing,
+      nextMissing
+    );
+    expect(resMissing.status).toHaveBeenCalledWith(401);
+    expect(nextMissing).not.toHaveBeenCalled();
+
+    // Valid Bearer token -> allowed
+    const resValid = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextValid = vi.fn();
+    await mw(
+      {
+        path: '/prometheus',
+        headers: { authorization: 'Bearer super-secret-scrape-token' },
+        ip: '203.0.113.10',
+        socket: { remoteAddress: '203.0.113.10' },
+      },
+      resValid,
+      nextValid
+    );
+    expect(nextValid).toHaveBeenCalled();
+
+    // /actuator/health remains accessible as liveness probe
+    const resHealth = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    const nextHealth = vi.fn();
+    await mw(
+      { path: '/health', headers: {}, ip: '203.0.113.10', socket: { remoteAddress: '203.0.113.10' } },
+      resHealth,
+      nextHealth
+    );
+    expect(nextHealth).toHaveBeenCalled();
   });
 });

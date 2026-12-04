@@ -4,6 +4,11 @@
  */
 
 import { query, getClient } from '../../config/database.js';
+import {
+  markManagedTransactionClient,
+  unmarkManagedTransactionClient,
+  runTransactionHooks,
+} from '../../config/transactionHooks.js';
 import { createDelivery } from '../../domain/models/delivery.js';
 import { findDueEndpoints } from './endpointRepository.js';
 import { enqueueBatch } from './eventRepository.js';
@@ -173,12 +178,15 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
               AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
           )
         ORDER BY d.next_attempt_at ASC, d.seq ASC
+        FOR UPDATE OF d SKIP LOCKED
         LIMIT $3
       ),
       locked_deliveries AS (
         SELECT d.id
         FROM deliveries d
         JOIN due_candidates c ON d.id = c.id
+        WHERE d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
         FOR UPDATE SKIP LOCKED
       )
       UPDATE deliveries d
@@ -187,6 +195,7 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
           updated_at = now()
       FROM locked_deliveries l
       WHERE d.id = l.id
+        AND d.state IN ('PENDING', 'RETRYING')
       RETURNING d.*
     `;
     params = [endpointIds, leaseSeconds, limit];
@@ -206,12 +215,15 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
               AND d2.state IN ('PENDING', 'RETRYING', 'IN_FLIGHT')
           )
         ORDER BY d.next_attempt_at ASC, d.seq ASC
+        FOR UPDATE OF d SKIP LOCKED
         LIMIT $1
       ),
       locked_deliveries AS (
         SELECT d.id
         FROM deliveries d
         JOIN due_candidates c ON d.id = c.id
+        WHERE d.state IN ('PENDING', 'RETRYING')
+          AND d.next_attempt_at <= now()
         FOR UPDATE SKIP LOCKED
       )
       UPDATE deliveries d
@@ -220,6 +232,7 @@ export async function claimBatch(target, leaseDurationMs, options = {}) {
           updated_at = now()
       FROM locked_deliveries l
       WHERE d.id = l.id
+        AND d.state IN ('PENDING', 'RETRYING')
       RETURNING d.*
     `;
     params = [limit, leaseSeconds];
@@ -253,6 +266,7 @@ export async function releaseLease(deliveryId, nextState, nextAttemptAt, lastErr
     incrementAttempt = false,
     requireInFlight = false,
     expectedAttemptCount = null,
+    client = null,
   } = options;
   const stateStr = nextState.toString();
 
@@ -275,11 +289,14 @@ export async function releaseLease(deliveryId, nextState, nextAttemptAt, lastErr
     staleCondition += ` AND attempt_count = $${params.length}`;
   }
 
+  const nextAttemptExpr =
+    stateStr === 'PENDING' ? 'LEAST($2::timestamptz, now())' : '$2';
+
   const sql = `
     UPDATE deliveries
     SET state = $1,
         lease_until = NULL,
-        next_attempt_at = $2,
+        next_attempt_at = ${nextAttemptExpr},
         last_error = $3,
         attempt_count = ${attemptExpr},
         updated_at = now()
@@ -287,8 +304,10 @@ export async function releaseLease(deliveryId, nextState, nextAttemptAt, lastErr
     RETURNING *
   `;
 
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
   try {
-    const result = await query(sql, params);
+    const result = await queryFn(sql, params);
     if (result.rows.length === 0) {
       return null;
     }
@@ -316,6 +335,7 @@ export async function markTerminal(deliveryId, terminalState, options = {}) {
     incrementAttempt = false,
     requireInFlight = false,
     expectedAttemptCount = null,
+    client = null,
   } = options;
   const stateStr = terminalState.toString();
 
@@ -343,8 +363,10 @@ export async function markTerminal(deliveryId, terminalState, options = {}) {
     RETURNING *
   `;
 
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
   try {
-    const result = await query(sql, params);
+    const result = await queryFn(sql, params);
     if (result.rows.length === 0) {
       return null;
     }
@@ -1171,26 +1193,29 @@ export async function recoverExpiredLeasesBatch(now, batchSize = 100, maxAttempt
   const nowDate = now instanceof Date ? now : new Date(now);
   const sql = `
     WITH expired_candidates AS (
-      SELECT id
-      FROM deliveries
-      WHERE state = 'IN_FLIGHT'
-        AND lease_until < $1
-      ORDER BY lease_until ASC
+      SELECT
+        d.id,
+        COALESCE(e.retry_max_attempts, $3) AS effective_max_attempts
+      FROM deliveries d
+      LEFT JOIN endpoints e ON d.endpoint_id = e.id
+      WHERE d.state = 'IN_FLIGHT'
+        AND d.lease_until < $1
+      ORDER BY d.lease_until ASC
       LIMIT $2
-      FOR UPDATE SKIP LOCKED
+      FOR UPDATE OF d SKIP LOCKED
     )
     UPDATE deliveries d
     SET state = CASE
-          WHEN d.attempt_count + 1 >= $3 THEN 'DEAD'
+          WHEN d.attempt_count + 1 >= c.effective_max_attempts THEN 'DEAD'
           ELSE 'RETRYING'
         END,
         lease_until = NULL,
         next_attempt_at = CASE
-          WHEN d.attempt_count + 1 >= $3 THEN d.next_attempt_at
-          ELSE $1
+          WHEN d.attempt_count + 1 >= c.effective_max_attempts THEN d.next_attempt_at
+          ELSE LEAST($1::timestamptz, now())
         END,
         last_error = CASE
-          WHEN d.attempt_count + 1 >= $3 THEN 'Lease expired - retry limit exceeded'
+          WHEN d.attempt_count + 1 >= c.effective_max_attempts THEN 'Lease expired - retry limit exceeded'
           ELSE 'Lease expired - worker crash recovery'
         END,
         attempt_count = d.attempt_count + 1,
@@ -1220,7 +1245,7 @@ export async function recoverExpiredLeasesBatch(now, batchSize = 100, maxAttempt
 /**
  * Record a delivery attempt.
  */
-export async function recordAttempt(attempt) {
+export async function recordAttempt(attempt, client = null) {
   const sql = `
     INSERT INTO delivery_attempts (
       delivery_id, attempt_no, started_at, status_code, latency_ms, error,
@@ -1241,8 +1266,10 @@ export async function recordAttempt(attempt) {
     ? (typeof rawReqHeaders === 'string' ? rawReqHeaders : JSON.stringify(rawReqHeaders))
     : null;
 
+  const queryFn = client ? (text, params) => client.query(text, params) : query;
+
   try {
-    await query(sql, [
+    await queryFn(sql, [
       attempt.deliveryId,
       attempt.attemptNo,
       attempt.startedAt,
@@ -1419,6 +1446,196 @@ export async function promoteDueScheduled(batchSize = 100) {
   }
 }
 
+/**
+ * Set-based transactional bulk replay of DEAD deliveries for a tenant.
+ * Uses deterministic row locking (`ORDER BY d.id ASC FOR UPDATE OF d`) to prevent
+ * concurrent duplicate replays and AB-BA deadlocks while preserving attempt history.
+ *
+ * @param {Array<string>} deliveryIds - Deduplicated delivery UUIDs
+ * @param {string} tenantId - Authenticated tenant UUID
+ * @param {Object} [options={}]
+ * @param {Object} [options.client] - Optional existing PostgreSQL transaction client
+ * @param {Function} [options.onBeforeReplay] - Optional async hook `(eligibleCount, client) => void`
+ * @param {Function} [options.onAfterReplay] - Optional async hook `(replayedCount, client) => void`
+ * @returns {Promise<Object>} Aggregated `{ total, successful, replayed, ineligible, rejected, summary }`
+ */
+export async function bulkReplayBatch(deliveryIds, tenantId, options = {}) {
+  const uniqueIds = [...new Set((deliveryIds || []).filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    return {
+      total: 0,
+      successful: [],
+      replayed: [],
+      ineligible: [],
+      rejected: [],
+      summary: {
+        total: 0,
+        successfulCount: 0,
+        replayedCount: 0,
+        ineligibleCount: 0,
+        rejectedCount: 0,
+      },
+    };
+  }
+
+  const externalClient = options.client || null;
+  const activeClient = externalClient || (await getClient());
+  let managedHere = false;
+  let rollbackError = null;
+
+  try {
+    if (!externalClient) {
+      markManagedTransactionClient(activeClient);
+      managedHere = true;
+      await activeClient.query('BEGIN');
+    }
+
+    // Lock only matching delivery rows in deterministic UUID order to serialize concurrent replays cleanly
+    const inspectSql = `
+      SELECT
+        d.id,
+        d.event_id,
+        d.endpoint_id,
+        d.seq,
+        d.state,
+        e.url AS endpoint_url
+      FROM deliveries d
+      JOIN endpoints e ON d.endpoint_id = e.id
+      WHERE d.id = ANY($1::uuid[])
+        AND e.tenant_id = $2
+      ORDER BY d.id ASC
+      FOR UPDATE OF d
+    `;
+    const inspectResult = await activeClient.query(inspectSql, [uniqueIds, tenantId]);
+    const rowById = new Map(inspectResult.rows.map((row) => [row.id, row]));
+
+    const eligibleIds = [];
+    const ineligible = [];
+    const rejected = [];
+
+    for (const id of uniqueIds) {
+      const row = rowById.get(id);
+      if (!row) {
+        rejected.push({
+          id,
+          deliveryId: id,
+          reason: 'Delivery not found or access denied',
+        });
+      } else if (row.state !== 'DEAD') {
+        ineligible.push({
+          id,
+          deliveryId: id,
+          state: row.state,
+          reason: `Delivery is in state ${row.state}; only DEAD deliveries are eligible for replay`,
+        });
+      } else {
+        eligibleIds.push(id);
+      }
+    }
+
+    if (eligibleIds.length > 0 && typeof options.onBeforeReplay === 'function') {
+      await options.onBeforeReplay(eligibleIds.length, activeClient);
+    }
+
+    const successful = [];
+    if (eligibleIds.length > 0) {
+      const replaySql = `
+        UPDATE deliveries d
+        SET state = 'PENDING',
+            lease_until = NULL,
+            next_attempt_at = now(),
+            last_error = NULL,
+            attempt_count = 0,
+            updated_at = now()
+        FROM endpoints e
+        WHERE d.endpoint_id = e.id
+          AND e.tenant_id = $1
+          AND d.id = ANY($2::uuid[])
+          AND d.state = 'DEAD'
+        RETURNING d.*, e.url AS endpoint_url
+      `;
+      const replayResult = await activeClient.query(replaySql, [tenantId, eligibleIds]);
+      const replayedById = new Map(
+        replayResult.rows.map((row) => [row.id, mapRowToDelivery(row)])
+      );
+
+      for (const id of eligibleIds) {
+        const replayed = replayedById.get(id);
+        if (replayed) {
+          successful.push({
+            id: replayed.id,
+            deliveryId: replayed.id,
+            eventId: replayed.eventId,
+            endpointId: replayed.endpointId,
+            endpointUrl: replayed.endpointUrl || null,
+            seq: replayed.seq,
+            state: replayed.state.toString(),
+            attemptCount: replayed.attemptCount,
+            nextAttemptAt: replayed.nextAttemptAt,
+          });
+        } else {
+          ineligible.push({
+            id,
+            deliveryId: id,
+            reason: 'Delivery is no longer DEAD and could not be replayed',
+          });
+        }
+      }
+
+      if (successful.length > 0 && typeof options.onAfterReplay === 'function') {
+        await options.onAfterReplay(successful.length, activeClient);
+      }
+    }
+
+    if (!externalClient) {
+      await activeClient.query('COMMIT');
+      await runTransactionHooks(activeClient, 'commit', (err, phase) => {
+        logger.warn(`Transaction post-${phase} hook failed`, { error: err?.message });
+      });
+    }
+
+    return {
+      total: uniqueIds.length,
+      successful,
+      replayed: successful,
+      ineligible,
+      rejected,
+      summary: {
+        total: uniqueIds.length,
+        successfulCount: successful.length,
+        replayedCount: successful.length,
+        ineligibleCount: ineligible.length,
+        rejectedCount: rejected.length,
+      },
+    };
+  } catch (error) {
+    if (!externalClient) {
+      try {
+        await activeClient.query('ROLLBACK');
+      } catch (rbErr) {
+        rollbackError = rbErr;
+        logger.warn('Bulk replay rollback failed', { error: rbErr?.message });
+      }
+      await runTransactionHooks(activeClient, 'rollback', (err, phase) => {
+        logger.warn(`Transaction post-${phase} hook failed`, { error: err?.message });
+      });
+    }
+    logger.error('Failed to bulk replay deliveries', {
+      error: error.message,
+      tenantId,
+      count: uniqueIds.length,
+    });
+    throw error;
+  } finally {
+    if (!externalClient) {
+      if (managedHere) {
+        unmarkManagedTransactionClient(activeClient);
+      }
+      activeClient.release(Boolean(rollbackError));
+    }
+  }
+}
+
 export default {
   // DeliveryRepository
   insert,
@@ -1428,6 +1645,7 @@ export default {
   claim,
   claimBatch,
   claimForImmediateExecution,
+  bulkReplayBatch,
   findDueEndpoints,
   enqueueBatch,
   releaseLease,

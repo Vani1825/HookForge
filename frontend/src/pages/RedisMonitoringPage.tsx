@@ -35,7 +35,7 @@ export const RedisMonitoringPage: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = useState<RedisMonitoringOverview | null>(null)
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
+  const [lastUpdated, setLastUpdated] = useState<Date>(() => new Date())
   const [simulatedState, setSimulatedState] = useState<'healthy' | 'degraded' | 'offline'>(
     mockStore.getRedisSimulatedState()
   )
@@ -75,7 +75,15 @@ export const RedisMonitoringPage: React.FC = () => {
   }, [service, addToast])
 
   useEffect(() => {
-    loadMonitoringData()
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadMonitoringData()
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadMonitoringData, mode])
 
   const handleSimulatedStateChange = (nextState: 'healthy' | 'degraded' | 'offline') => {
@@ -93,6 +101,17 @@ export const RedisMonitoringPage: React.FC = () => {
   const isDown = data?.health?.status === 'down'
   const isDisabled = data?.health?.status === 'disabled'
   const isFallback = data?.isFallbackActive ?? false
+  const hasCacheTelemetry =
+    data?.cache?.telemetryAvailable !== false &&
+    data?.cache?.hitRatio !== null &&
+    data?.cache?.hitRatio !== undefined
+  const hasRateTelemetry =
+    data?.rateLimiting?.telemetryAvailable !== false &&
+    data?.rateLimiting?.totalEvaluated !== null &&
+    data?.rateLimiting?.totalEvaluated !== undefined
+
+  const formatMetricValue = (val: number | null | undefined): string =>
+    val === null || val === undefined ? '—' : val.toLocaleString()
 
   return (
     <div className="space-y-6 text-left pb-10">
@@ -312,21 +331,32 @@ export const RedisMonitoringPage: React.FC = () => {
             <StatCard
               title="Cache Hit Ratio"
               value={
-                isHealthy
-                  ? `${data?.cache?.hitRatio?.toFixed(1) ?? '0.0'}%`
-                  : 'Bypassed'
+                !isHealthy
+                  ? 'Bypassed'
+                  : hasCacheTelemetry
+                  ? `${data!.cache.hitRatio!.toFixed(1)}%`
+                  : 'Unavailable'
               }
               subtitle={
-                isHealthy
-                  ? `${(data?.cache?.hits ?? 0).toLocaleString()} hits / ${(
-                      data?.cache?.totalLookups ?? 0
-                    ).toLocaleString()} lookups`
-                  : 'Direct PostgreSQL reads active'
+                !isHealthy
+                  ? 'Direct PostgreSQL reads active'
+                  : hasCacheTelemetry
+                  ? `${formatMetricValue(data?.cache?.hits)} hits / ${formatMetricValue(
+                      data?.cache?.totalLookups
+                    )} lookups`
+                  : 'Live counters require Phase 6 telemetry endpoint'
               }
               badge={
                 isHealthy && (
-                  <Badge variant="success" className="text-2xs text-[#159B78] border-[#CFEFE6] bg-[#EBF8F4]">
-                    Optimal
+                  <Badge
+                    variant={hasCacheTelemetry ? 'success' : 'slate'}
+                    className={
+                      hasCacheTelemetry
+                        ? 'text-2xs text-[#159B78] border-[#CFEFE6] bg-[#EBF8F4]'
+                        : 'text-2xs text-[#64748B] border-[#E7E8EC] bg-[#F8FAFC]'
+                    }
+                  >
+                    {hasCacheTelemetry ? 'Optimal' : 'Unavailable'}
                   </Badge>
                 )
               }
@@ -338,11 +368,13 @@ export const RedisMonitoringPage: React.FC = () => {
               title="Rate Limiting"
               value={isHealthy ? 'Distributed' : 'In-Memory'}
               subtitle={
-                isHealthy
-                  ? `${(data?.rateLimiting?.allowedRequests ?? 0).toLocaleString()} allowed / ${(
-                      data?.rateLimiting?.throttledRequests ?? 0
-                    ).toLocaleString()} throttled`
-                  : 'Process-local fallback limiter active'
+                !isHealthy
+                  ? 'Process-local fallback limiter active'
+                  : hasRateTelemetry
+                  ? `${formatMetricValue(data?.rateLimiting?.allowedRequests)} allowed / ${formatMetricValue(
+                      data?.rateLimiting?.throttledRequests
+                    )} throttled`
+                  : 'Live throttle counters unavailable from /health'
               }
               badge={
                 <Badge variant={isHealthy ? 'default' : 'warning'} className="text-2xs">
@@ -389,55 +421,63 @@ export const RedisMonitoringPage: React.FC = () => {
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="font-medium text-[#202938]">Hit Ratio Efficiency</span>
-                  <span className="font-bold text-[#159B78]">
-                    {data?.cache?.hitRatio ? `${data.cache.hitRatio.toFixed(1)}%` : '0.0%'}
+                  <span className={cn('font-bold', hasCacheTelemetry ? 'text-[#159B78]' : 'text-[#64748B]')}>
+                    {hasCacheTelemetry ? `${data!.cache.hitRatio!.toFixed(1)}%` : 'Unavailable'}
                   </span>
                 </div>
-                <div className="w-full bg-[#E7E8EC] h-2.5 rounded-full overflow-hidden flex">
-                  <div
-                    className="bg-[#159B78] h-full transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(0, data?.cache?.hitRatio ?? 0))}%` }}
-                    title="Hits"
-                  />
-                  <div
-                    className="bg-[#E5B34B] h-full transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(0, 100 - (data?.cache?.hitRatio ?? 0)))}%` }}
-                    title="Misses"
-                  />
-                </div>
-                <div className="flex justify-between text-3xs text-[#64748B] mt-1 font-mono">
-                  <span>Hits: {(data?.cache?.hits ?? 0).toLocaleString()}</span>
-                  <span>Misses: {(data?.cache?.misses ?? 0).toLocaleString()}</span>
-                </div>
+                {hasCacheTelemetry ? (
+                  <>
+                    <div className="w-full bg-[#E7E8EC] h-2.5 rounded-full overflow-hidden flex">
+                      <div
+                        className="bg-[#159B78] h-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, Math.max(0, data!.cache.hitRatio!))}%` }}
+                        title="Hits"
+                      />
+                      <div
+                        className="bg-[#E5B34B] h-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, Math.max(0, 100 - data!.cache.hitRatio!))}%` }}
+                        title="Misses"
+                      />
+                    </div>
+                    <div className="flex justify-between text-3xs text-[#64748B] mt-1 font-mono">
+                      <span>Hits: {formatMetricValue(data?.cache?.hits)}</span>
+                      <span>Misses: {formatMetricValue(data?.cache?.misses)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="p-2.5 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-3xs text-[#64748B]">
+                    GET /health provides Redis connection status and ping latency only. Live cache hit/miss counters require a Phase 6 backend telemetry endpoint.
+                  </div>
+                )}
               </div>
 
               {/* Counters Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
                 <div className="p-2.5 rounded-lg border border-[#E7E8EC] bg-white text-center">
                   <div className="text-3xs text-[#64748B] font-semibold uppercase">Hits</div>
-                  <div className="text-base font-bold text-[#159B78]">
-                    {(data?.cache?.hits ?? 0).toLocaleString()}
+                  <div className={cn('text-base font-bold', hasCacheTelemetry ? 'text-[#159B78]' : 'text-[#64748B]')}>
+                    {formatMetricValue(data?.cache?.hits)}
                   </div>
                 </div>
 
                 <div className="p-2.5 rounded-lg border border-[#E7E8EC] bg-white text-center">
                   <div className="text-3xs text-[#64748B] font-semibold uppercase">Misses</div>
-                  <div className="text-base font-bold text-[#E5B34B]">
-                    {(data?.cache?.misses ?? 0).toLocaleString()}
+                  <div className={cn('text-base font-bold', hasCacheTelemetry ? 'text-[#E5B34B]' : 'text-[#64748B]')}>
+                    {formatMetricValue(data?.cache?.misses)}
                   </div>
                 </div>
 
                 <div className="p-2.5 rounded-lg border border-[#E7E8EC] bg-white text-center">
                   <div className="text-3xs text-[#64748B] font-semibold uppercase">Sets / Writes</div>
-                  <div className="text-base font-bold text-[#5277D9]">
-                    {(data?.cache?.sets ?? 0).toLocaleString()}
+                  <div className={cn('text-base font-bold', hasCacheTelemetry ? 'text-[#5277D9]' : 'text-[#64748B]')}>
+                    {formatMetricValue(data?.cache?.sets)}
                   </div>
                 </div>
 
                 <div className="p-2.5 rounded-lg border border-[#E7E8EC] bg-white text-center">
                   <div className="text-3xs text-[#64748B] font-semibold uppercase">Invalidations</div>
-                  <div className="text-base font-bold text-[#7357D6]">
-                    {(data?.cache?.deletes ?? 0).toLocaleString()}
+                  <div className={cn('text-base font-bold', hasCacheTelemetry ? 'text-[#7357D6]' : 'text-[#64748B]')}>
+                    {formatMetricValue(data?.cache?.deletes)}
                   </div>
                 </div>
               </div>
@@ -544,27 +584,33 @@ export const RedisMonitoringPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="p-4 rounded-xl border border-[#E7E8EC] bg-white">
               <span className="text-3xs font-semibold uppercase text-[#64748B]">Total Requests Evaluated</span>
-              <div className="text-xl font-bold text-[#202938] mt-1">
-                {(data?.rateLimiting?.totalEvaluated ?? 0).toLocaleString()}
+              <div className={cn('text-xl font-bold mt-1', hasRateTelemetry ? 'text-[#202938]' : 'text-[#64748B]')}>
+                {hasRateTelemetry ? formatMetricValue(data?.rateLimiting?.totalEvaluated) : 'Unavailable'}
               </div>
-              <p className="text-3xs text-[#64748B] mt-1">Evaluated across all active rate limit policies</p>
+              <p className="text-3xs text-[#64748B] mt-1">
+                {hasRateTelemetry
+                  ? 'Evaluated across all active rate limit policies'
+                  : 'Counter telemetry requires dedicated Phase 6 metrics endpoint'}
+              </p>
             </div>
 
             <div className="p-4 rounded-xl border border-[#CFEFE6] bg-[#EBF8F4]">
               <span className="text-3xs font-semibold uppercase text-[#0D7A5D]">Allowed Permits</span>
-              <div className="text-xl font-bold text-[#159B78] mt-1">
-                {(data?.rateLimiting?.allowedRequests ?? 0).toLocaleString()}
+              <div className={cn('text-xl font-bold mt-1', hasRateTelemetry ? 'text-[#159B78]' : 'text-[#64748B]')}>
+                {hasRateTelemetry ? formatMetricValue(data?.rateLimiting?.allowedRequests) : 'Unavailable'}
               </div>
               <p className="text-3xs text-[#0D7A5D] mt-1">Requests processed within tenant allocation</p>
             </div>
 
             <div className="p-4 rounded-xl border border-[#FFCCC7] bg-[#FFF2F0]">
               <span className="text-3xs font-semibold uppercase text-[#A8071A]">Throttled (HTTP 429)</span>
-              <div className="text-xl font-bold text-[#E76B64] mt-1">
-                {(data?.rateLimiting?.throttledRequests ?? 0).toLocaleString()}
+              <div className={cn('text-xl font-bold mt-1', hasRateTelemetry ? 'text-[#E76B64]' : 'text-[#64748B]')}>
+                {hasRateTelemetry ? formatMetricValue(data?.rateLimiting?.throttledRequests) : 'Unavailable'}
               </div>
               <p className="text-3xs text-[#A8071A] mt-1">
-                Throttle rate: {data?.rateLimiting?.throttleRate ?? 0}%
+                {hasRateTelemetry
+                  ? `Throttle rate: ${data?.rateLimiting?.throttleRate ?? 0}%`
+                  : 'Throttle rate unavailable without live counter telemetry'}
               </p>
             </div>
           </div>

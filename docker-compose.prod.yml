@@ -1,0 +1,87 @@
+# Production Docker Compose overlay.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Enforces strict production secrets, disables dev seeding and SSRF bypasses,
+# keeps PostgreSQL, Redis, and Prometheus strictly on internal: true networks (no host ports),
+# and binds HTTP services to loopback for TLS reverse proxy termination.
+
+services:
+  postgres:
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+
+  redis:
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+    mem_limit: 256m
+    pids_limit: 128
+
+  app:
+    environment:
+      NODE_ENV: production
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required in production}
+      SSRF_ALLOW_LOCAL: "false"
+      SSRF_ENFORCE_DNS: "true"
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ACTUATOR_ALLOW_PUBLIC: "false"
+    command: ["node", "src/server.js"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    mem_limit: 512m
+    pids_limit: 256
+
+  migrate:
+    build: ./backend
+    profiles: ["operations"]
+    command: ["node", "scripts/migrate.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${POSTGRES_USER:-webhooks}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DATABASE_NAME: ${POSTGRES_DB:-webhooks}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+      WEBHOOK_SECRET_ENCRYPTION_KEY: ${WEBHOOK_SECRET_ENCRYPTION_KEY:?WEBHOOK_SECRET_ENCRYPTION_KEY is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data_internal
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+
+  prometheus:
+    mem_limit: 512m
+    pids_limit: 128
+
+  grafana:
+    environment:
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_LOG_MODE: console
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    networks:
+      - monitoring_internal
+      - ingress_proxy
+    mem_limit: 256m
+    pids_limit: 128
+
+networks:
+  ingress_proxy:
+    driver: bridge

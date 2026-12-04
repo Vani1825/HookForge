@@ -119,6 +119,72 @@ export function formatDuration(ms: number | undefined | null): string {
   return Number.isInteger(hr) ? `${hr}h` : `${hr.toFixed(1)}h`
 }
 
+const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/**
+ * Parse a YYYY-MM-DD local calendar date into local start (00:00:00.000)
+ * or end (23:59:59.999) of day without UTC string-shift bugs.
+ */
+export function parseLocalDateBoundary(
+  value: string | undefined | null,
+  boundary: 'start' | 'end' = 'start'
+): Date | null {
+  if (!value || !value.trim()) return null
+  const trimmed = value.trim()
+
+  const dateOnlyMatch = DATE_ONLY_REGEX.exec(trimmed)
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1])
+    const monthIndex = Number(dateOnlyMatch[2]) - 1
+    const day = Number(dateOnlyMatch[3])
+
+    const date =
+      boundary === 'start'
+        ? new Date(year, monthIndex, day, 0, 0, 0, 0)
+        : new Date(year, monthIndex, day, 23, 59, 59, 999)
+
+    if (
+      isNaN(date.getTime()) ||
+      date.getFullYear() !== year ||
+      date.getMonth() !== monthIndex ||
+      date.getDate() !== day
+    ) {
+      return null
+    }
+    return date
+  }
+
+  const parsed = new Date(trimmed)
+  return isNaN(parsed.getTime()) ? null : parsed
+}
+
+/**
+ * Convert a local YYYY-MM-DD input (or ISO datetime) into an ISO-8601 UTC timestamp
+ * anchored at the user's local day boundary.
+ */
+export function toLocalDateBoundaryIso(
+  value: string | undefined | null,
+  boundary: 'start' | 'end'
+): string | undefined {
+  const date = parseLocalDateBoundary(value, boundary)
+  return date ? date.toISOString() : undefined
+}
+
+/**
+ * Validate whether an after/before date filter pair is malformed or reversed
+ * using local calendar day boundaries.
+ */
+export function isLocalDateRangeInvalid(
+  afterValue: string | undefined | null,
+  beforeValue: string | undefined | null
+): boolean {
+  if (!afterValue?.trim() || !beforeValue?.trim()) return false
+  const afterDate = parseLocalDateBoundary(afterValue, 'start')
+  const beforeDate = parseLocalDateBoundary(beforeValue, 'end')
+  if (!afterDate || !beforeDate) return true
+  return afterDate.getTime() > beforeDate.getTime()
+}
+
 export function formatRetryPolicySummary(endpoint: {
   retry_strategy?: string
   retryStrategy?: string

@@ -19,15 +19,23 @@ export async function recoverExpiredLeases(timeSource = clock.system, options = 
   const now = timeSource.now();
   const maxAttempts = options.maxAttempts ?? config?.retry?.maxAttempts ?? 8;
   const batchSize = options.batchSize ?? config?.dispatcher?.batchSize ?? 100;
+  const maxIterations = Math.max(1, options.maxIterations ?? 10);
+
+  let totalRecovered = 0;
 
   try {
-    const recovered = await deliveryRepository.recoverExpiredLeasesBatch(
-      now,
-      batchSize,
-      maxAttempts
-    );
+    for (let iteration = 0; iteration < maxIterations; iteration++) {
+      const recovered = await deliveryRepository.recoverExpiredLeasesBatch(
+        now,
+        batchSize,
+        maxAttempts
+      );
 
-    if (recovered.length > 0) {
+      if (!Array.isArray(recovered) || recovered.length === 0) {
+        break;
+      }
+
+      totalRecovered += recovered.length;
       for (const item of recovered) {
         logger.info('Recovered expired lease', {
           deliveryId: item.id,
@@ -37,9 +45,14 @@ export async function recoverExpiredLeases(timeSource = clock.system, options = 
           attemptCount: item.attemptCount,
         });
       }
+
+      // Stop draining once a partial batch indicates the backlog is cleared
+      if (recovered.length < batchSize) {
+        break;
+      }
     }
 
-    return recovered.length;
+    return totalRecovered;
   } catch (error) {
     logger.error('Failed to recover expired leases', { error: error.message });
     throw error;

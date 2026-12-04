@@ -4,6 +4,8 @@
  */
 
 import logger from '../utils/logger.js';
+import config from '../config/index.js';
+import { sanitizeErrorMessage } from '../utils/redaction.js';
 
 /**
  * Custom error classes
@@ -67,6 +69,13 @@ export class RateLimitError extends ApiError {
   }
 }
 
+export class ServiceUnavailableError extends ApiError {
+  constructor(message = 'Service temporarily unavailable') {
+    super('service_unavailable', message, 503);
+    this.name = 'ServiceUnavailableError';
+  }
+}
+
 export class QueueCapacityExceededError extends ApiError {
   constructor(
     message = 'System is currently saturated with pending webhook deliveries; please retry later',
@@ -86,8 +95,7 @@ export class QueueCapacityExceededError extends ApiError {
 export function errorHandler(err, req, res, next) {
   // Log the error
   logger.error('Request error', {
-    error: err.message,
-    stack: err.stack,
+    error: sanitizeErrorMessage(err.message) || 'Request failed',
     path: req.path,
     method: req.method,
   });
@@ -111,7 +119,7 @@ export function errorHandler(err, req, res, next) {
   }
 
   // Determine message (don't expose internal errors in production)
-  const isDevelopment = process.env.NODE_ENV === 'development';
+  const isDevelopment = config.nodeEnv === 'development';
   const message = statusCode === 500 && !isDevelopment ? 'Internal server error' : err.message;
 
   // Send error response

@@ -1,12 +1,26 @@
 import { apiClient } from './client'
 import type { HealthResponse, RedisMonitoringOverview } from '../types'
+import { deriveOverallHealthStatus } from '../utils/healthStatus'
 
 /**
  * Fetch Redis and system health telemetry from backend GET /health.
  * Normalizes live health data into a complete RedisMonitoringOverview.
  */
 export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
-  const health = await apiClient.get<HealthResponse>('/health', { timeoutMs: 3500 })
+  let health: HealthResponse
+  try {
+    health = await apiClient.get<HealthResponse>('/health', { timeoutMs: 3500 })
+  } catch (error) {
+    // Readiness returns 503 when a critical dependency is down. Its JSON body
+    // still contains the real dependency checks and must remain visible.
+    const apiError = error && typeof error === 'object'
+      ? error as { status?: unknown; details?: unknown }
+      : null
+    if (apiError?.status !== 503 || !apiError.details || typeof apiError.details !== 'object') {
+      throw error
+    }
+    health = apiError.details as HealthResponse
+  }
 
   const redisCheck = health.checks?.redis || {
     status: 'disabled',
@@ -22,17 +36,20 @@ export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
 
   return {
     health: redisCheck,
-    systemStatus: health.status || 'up',
+    systemStatus: deriveOverallHealthStatus(health),
     timestamp: health.timestamp || new Date().toISOString(),
     isFallbackActive,
     fallbackReason,
+    // Backend GET /health reports Redis status & latency only; cache/rate-limit counters remain null
+    // until a dedicated backend telemetry endpoint (Phase 6) exposes them.
     cache: {
-      hits: 0,
-      misses: 0,
-      totalLookups: 0,
-      hitRatio: 0,
-      sets: 0,
-      deletes: 0,
+      hits: null,
+      misses: null,
+      totalLookups: null,
+      hitRatio: null,
+      sets: null,
+      deletes: null,
+      telemetryAvailable: false,
       ttlConfig: {
         endpointTtlSeconds: 300,
         endpointsListTtlSeconds: 300,
@@ -40,10 +57,11 @@ export async function getRedisMonitoring(): Promise<RedisMonitoringOverview> {
       },
     },
     rateLimiting: {
-      allowedRequests: 0,
-      throttledRequests: 0,
-      totalEvaluated: 0,
-      throttleRate: 0,
+      allowedRequests: null,
+      throttledRequests: null,
+      totalEvaluated: null,
+      throttleRate: null,
+      telemetryAvailable: false,
       policies: [
         {
           name: 'Tenant API Rate Limit',

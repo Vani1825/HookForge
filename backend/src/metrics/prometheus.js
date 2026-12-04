@@ -195,6 +195,81 @@ export const queueOldestPendingAgeSeconds = new Gauge({
   registers: [register],
 });
 
+export const queueMetricsAvailable = new Gauge({
+  name: 'hookforge_queue_metrics_available',
+  help: '1 when a fresh PostgreSQL queue metrics snapshot was obtained, otherwise 0',
+  registers: [register],
+});
+
+export const dependencyUp = new Gauge({
+  name: 'hookforge_dependency_up',
+  help: 'Dependency availability (1=up, 0=down); disabled dependencies have no sample',
+  labelNames: ['dependency'],
+  registers: [register],
+});
+
+// ─── Scalability & Operational Hardening Metrics (Phase 9) ────────────────────
+
+export const workerUtilizationRatio = new Gauge({
+  name: 'hookforge_worker_utilization_ratio',
+  help: 'Ratio of active worker slots to configured worker concurrency limit (0..1)',
+  registers: [register],
+});
+
+export const dbPoolTotal = new Gauge({
+  name: 'hookforge_db_pool_total',
+  help: 'Total PostgreSQL clients currently managed by the connection pool',
+  registers: [register],
+});
+
+export const dbPoolIdle = new Gauge({
+  name: 'hookforge_db_pool_idle',
+  help: 'Idle PostgreSQL clients available in the connection pool',
+  registers: [register],
+});
+
+export const dbPoolWaiting = new Gauge({
+  name: 'hookforge_db_pool_waiting',
+  help: 'Queued callers waiting for a PostgreSQL client from the connection pool',
+  registers: [register],
+});
+
+export const dbAdvisoryLockWaitDurationSeconds = new Histogram({
+  name: 'hookforge_db_advisory_lock_wait_duration_seconds',
+  help: 'Time spent waiting to acquire PostgreSQL advisory transaction locks',
+  labelNames: ['scope'],
+  buckets: [0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5],
+  registers: [register],
+});
+
+export const queueReservationFailuresTotal = new Counter({
+  name: 'hookforge_queue_reservation_failures_total',
+  help: 'Total queue backpressure admission/reservation rejections by scope and reason',
+  labelNames: ['scope', 'reason'],
+  registers: [register],
+});
+
+export const redisReconnectionsTotal = new Counter({
+  name: 'hookforge_redis_reconnections_total',
+  help: 'Total Redis client reconnection attempts initiated by the backoff handler',
+  registers: [register],
+});
+
+export const rateLimitRejectionsTotal = new Counter({
+  name: 'hookforge_rate_limit_rejections_total',
+  help: 'Total requests or delivery attempts rejected by rate limiters (low-cardinality scope)',
+  labelNames: ['scope'],
+  registers: [register],
+});
+
+export const dlqReplayDurationSeconds = new Histogram({
+  name: 'hookforge_dlq_replay_duration_seconds',
+  help: 'Execution duration of bulk DLQ replay batches in seconds',
+  labelNames: ['status'],
+  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+  registers: [register],
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
@@ -229,10 +304,15 @@ export function updateWorkerGauges(health) {
         : 0;
 
   workerPoolStatus.set(statusValue);
-  workerConcurrencyLimit.set(health.concurrencyLimit ?? 0);
-  workerActiveWorkers.set(health.activeWorkers ?? 0);
+  const concurrencyLimit = health.concurrencyLimit ?? 0;
+  const activeCount = health.activeWorkers ?? 0;
+  workerConcurrencyLimit.set(concurrencyLimit);
+  workerActiveWorkers.set(activeCount);
   workerCurrentlyProcessing.set(health.currentlyProcessing ?? 0);
   workerAvailableSlots.set(health.availableSlots ?? 0);
+  workerUtilizationRatio.set(
+    concurrencyLimit > 0 ? Math.min(1, Math.max(0, activeCount / concurrencyLimit)) : 0
+  );
   workerUptimeSeconds.set(health.uptimeSeconds ?? 0);
 
   if (health.lastHeartbeat) {
@@ -262,6 +342,26 @@ export function updateQueueGauges(qm) {
   // averageWaitingTimeMs → seconds
   queueAverageWaitingTimeSeconds.set((qm.averageWaitingTimeMs ?? 0) / 1000);
   queueOldestPendingAgeSeconds.set(qm.oldestPendingAgeSeconds ?? 0);
+}
+
+export function updateDependencyGauge(name, isUp) {
+  dependencyUp.set({ dependency: name }, isUp ? 1 : 0);
+}
+
+export function removeDependencyGauge(name) {
+  dependencyUp.remove({ dependency: name });
+}
+
+/**
+ * Update PostgreSQL connection pool Prometheus gauges.
+ *
+ * @param {Object} stats – { totalCount, idleCount, waitingCount }
+ */
+export function updateDbPoolGauges(stats) {
+  if (!stats) return;
+  dbPoolTotal.set(stats.totalCount ?? 0);
+  dbPoolIdle.set(stats.idleCount ?? 0);
+  dbPoolWaiting.set(stats.waitingCount ?? 0);
 }
 
 /**

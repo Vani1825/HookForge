@@ -2,12 +2,21 @@
  * Tests for ThresholdCircuitBreaker.
  */
 
-import { describe, it, expect } from 'vitest';
-import { shouldAttempt, recordResult } from '../../../src/services/resilience/thresholdCircuitBreaker.js';
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  shouldAttempt,
+  recordResult,
+  releaseProbe,
+  clear,
+} from '../../../src/services/resilience/thresholdCircuitBreaker.js';
 import { circuitState } from '../../../src/domain/circuitState.js';
 import { deliveryOutcome } from '../../../src/domain/deliveryOutcome.js';
 
 describe('ThresholdCircuitBreaker', () => {
+  afterEach(() => {
+    clear();
+  });
+
   describe('shouldAttempt', () => {
     it('should allow attempts when circuit is CLOSED', async () => {
       const endpoint = {
@@ -172,6 +181,94 @@ describe('ThresholdCircuitBreaker', () => {
       // RETRY should count
       update = await recordResult('endpoint-1', deliveryOutcome.RETRY, endpoint, Date.now());
       expect(update.consecutiveFailures).toBe(1);
+    });
+  });
+
+  describe('concurrency, single-probe enforcement, and lock release', () => {
+    it('should allow only one recovery probe at a time when OPEN timeout expires', async () => {
+      const now = 1_000_000;
+      const endpoint = {
+        id: 'endpoint-probe-1',
+        circuitState: circuitState.OPEN,
+        circuitUntil: new Date(now - 500).toISOString(),
+        consecutiveFailures: 5,
+      };
+
+      const first = await shouldAttempt(endpoint.id, endpoint, now);
+      const second = await shouldAttempt(endpoint.id, endpoint, now + 10);
+      const third = await shouldAttempt(endpoint.id, endpoint, now + 20);
+
+      expect(first).toBe(true);
+      expect(second).toBe(false);
+      expect(third).toBe(false);
+    });
+
+    it('should allow only one local probe in HALF_OPEN and block unexpired external HALF_OPEN leases', async () => {
+      const now = 2_000_000;
+      const unleasedHalfOpen = {
+        id: 'endpoint-half-1',
+        circuitState: circuitState.HALF_OPEN,
+        circuitUntil: null,
+        consecutiveFailures: 5,
+      };
+
+      expect(await shouldAttempt(unleasedHalfOpen.id, unleasedHalfOpen, now)).toBe(true);
+      expect(await shouldAttempt(unleasedHalfOpen.id, unleasedHalfOpen, now + 5)).toBe(false);
+
+      // Separate endpoint whose DB row shows an unexpired HALF_OPEN lease held by another instance
+      const externallyLeased = {
+        id: 'endpoint-half-2',
+        circuitState: circuitState.HALF_OPEN,
+        circuitUntil: new Date(now + 15000).toISOString(),
+        consecutiveFailures: 5,
+      };
+      expect(await shouldAttempt(externallyLeased.id, externallyLeased, now)).toBe(false);
+    });
+
+    it('should release probe lock via recordResult on success, failure, rate limit, or endpoint gone', async () => {
+      const now = 3_000_000;
+      const expiredOpen = {
+        id: 'endpoint-lock-release',
+        circuitState: circuitState.OPEN,
+        circuitUntil: new Date(now - 100).toISOString(),
+        consecutiveFailures: 5,
+      };
+
+      for (const outcome of [
+        deliveryOutcome.SUCCESS,
+        deliveryOutcome.RETRY,
+        deliveryOutcome.RATE_LIMITED,
+        deliveryOutcome.RETRY_LIMITED,
+        deliveryOutcome.ENDPOINT_GONE,
+      ]) {
+        expect(await shouldAttempt(expiredOpen.id, expiredOpen, now)).toBe(true);
+        expect(await shouldAttempt(expiredOpen.id, expiredOpen, now + 1)).toBe(false);
+
+        await recordResult(expiredOpen.id, outcome, expiredOpen, now + 2);
+        expect(await shouldAttempt(expiredOpen.id, expiredOpen, now + 3)).toBe(true);
+        releaseProbe(expiredOpen.id);
+      }
+    });
+
+    it('should release probe lock explicitly via releaseProbe after cancellation or error, and expire stuck leases', async () => {
+      const now = 4_000_000;
+      const endpoint = {
+        id: 'endpoint-cancel',
+        circuitState: circuitState.OPEN,
+        circuitUntil: new Date(now - 100).toISOString(),
+        consecutiveFailures: 5,
+      };
+
+      expect(await shouldAttempt(endpoint.id, endpoint, now)).toBe(true);
+      expect(await shouldAttempt(endpoint.id, endpoint, now + 1)).toBe(false);
+
+      // Explicit release on error/cancellation unlocks immediately
+      releaseProbe(endpoint.id);
+      expect(await shouldAttempt(endpoint.id, endpoint, now + 2)).toBe(true);
+
+      // After lease TTL (30s+), a hung probe lock expires safely for recovery
+      expect(await shouldAttempt(endpoint.id, endpoint, now + 2000)).toBe(false);
+      expect(await shouldAttempt(endpoint.id, endpoint, now + 31000)).toBe(true);
     });
   });
 });

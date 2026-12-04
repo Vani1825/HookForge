@@ -293,6 +293,15 @@ Replays multiple `DEAD` deliveries in a single request.
 
 ## 5. Running the Backend
 
+### Prerequisites
+- Node.js `>= 22.13` (`Node 24 LTS` recommended, matching CI and Docker)
+- PostgreSQL 16 (and optional Redis 7)
+
+### Validate Configuration
+```bash
+npm run config:validate
+```
+
 ### Database Migrations
 ```bash
 npm run db:migrate

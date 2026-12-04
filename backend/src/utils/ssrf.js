@@ -343,9 +343,10 @@ export function isPrivateOrReservedIPv6(words, allowLocal = false) {
  * @param {boolean} allowLocal
  * @throws {ValidationError}
  */
-export function checkIpAddress(ip, allowLocal = false) {
+export function checkIpAddress(ip, allowLocal = false, options = {}) {
   const isProduction = isProductionEnv();
   const effectiveAllowLocal = !isProduction && Boolean(allowLocal);
+  const allowPrivateForTestHost = !isProduction && options.allowPrivateForTestHost === true;
 
   let cleanIp = typeof ip === 'string' ? ip.trim() : '';
   if (cleanIp.startsWith('[') && cleanIp.endsWith(']')) {
@@ -357,12 +358,15 @@ export function checkIpAddress(ip, allowLocal = false) {
       throw new ValidationError(`Destination IP '${cleanIp}' is blocked (cloud metadata address)`);
     }
     if (isLoopbackIPv4(cleanIp)) {
-      if (!effectiveAllowLocal) {
+      if (!effectiveAllowLocal && !allowPrivateForTestHost) {
         throw new ValidationError(`Destination IP '${cleanIp}' is blocked (loopback address)`);
       }
       return;
     }
     if (isPrivateOrReservedIPv4(cleanIp)) {
+      if (allowPrivateForTestHost) {
+        return;
+      }
       throw new ValidationError(`Destination IP '${cleanIp}' is blocked (private or reserved RFC 1918 range)`);
     }
     return;
@@ -374,12 +378,15 @@ export function checkIpAddress(ip, allowLocal = false) {
       throw new ValidationError(`Invalid IPv6 address format: '${cleanIp}'`);
     }
     if (isLoopbackIPv6(words)) {
-      if (!effectiveAllowLocal) {
+      if (!effectiveAllowLocal && !allowPrivateForTestHost) {
         throw new ValidationError(`Destination IPv6 '${cleanIp}' is blocked (loopback address)`);
       }
       return;
     }
     if (isPrivateOrReservedIPv6(words, effectiveAllowLocal)) {
+      if (allowPrivateForTestHost) {
+        return;
+      }
       throw new ValidationError(`Destination IPv6 '${cleanIp}' is blocked (private, link-local, or reserved address)`);
     }
     return;
@@ -649,8 +656,16 @@ export async function validateAndResolveUrl(urlString, options = {}) {
     }
 
     // CRITICAL: Validate EVERY resolved record! Reject if ANY address is private/loopback/metadata.
+    const allowedTestHosts = !isProduction && Array.isArray(config.ssrf?.allowedTestHosts)
+      ? config.ssrf.allowedTestHosts
+      : [];
+    const allowPrivateForTestHost =
+      !isProduction &&
+      !BANNED_EXACT_HOSTNAMES.has(hostname) &&
+      allowedTestHosts.includes(hostname);
+
     for (const rec of records) {
-      checkIpAddress(rec.address, effectiveAllowLocal);
+      checkIpAddress(rec.address, effectiveAllowLocal, { allowPrivateForTestHost });
     }
 
     pinnedAddress = records[0].address;

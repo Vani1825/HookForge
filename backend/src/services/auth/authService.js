@@ -11,6 +11,7 @@ import logger from '../../utils/logger.js';
 import {
   ValidationError,
   UnauthorizedError,
+  ForbiddenError,
   ConflictError,
   NotFoundError,
 } from '../../middleware/errorHandler.js';
@@ -25,6 +26,8 @@ import { recordFailedLogin, recordPrivilegeChangeAlert } from '../security/secur
 const BCRYPT_SALT_ROUNDS = 10;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+// Valid 10-round bcrypt hash used for constant-time dummy comparisons when user does not exist
+const DUMMY_PASSWORD_HASH = '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 /**
  * Hash raw token using SHA-256.
@@ -211,6 +214,9 @@ export async function login({ email, password, ip = null }) {
   const user = await userRepository.findByEmail(normalizedEmail);
 
   if (!user || user.status === 'SUSPENDED') {
+    // Perform constant-time dummy bcrypt check so timing never leaks account existence
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH).catch(() => false);
+
     // Record failed login for anomaly detection
     const workspaces = user ? await workspaceMembershipRepository.findWorkspacesByUserId(user.id).catch(() => []) : [];
     const tenantId = workspaces[0]?.id;
@@ -223,7 +229,7 @@ export async function login({ email, password, ip = null }) {
         action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED,
         resourceType: 'SESSION',
         status: 'FAILURE',
-        details: { reason: 'User not found or suspended' },
+        details: { reason: 'Authentication failed' },
         ipAddress: ip,
       }).catch(() => {});
     }
@@ -423,7 +429,6 @@ export async function requestPasswordReset(email) {
 
   return {
     message: 'If an account exists with this email, password recovery instructions have been sent.',
-    resetToken: process.env.NODE_ENV !== 'production' ? rawToken : undefined,
   };
 }
 
@@ -603,6 +608,9 @@ export async function listMembersForTenant(tenantId) {
  */
 export async function inviteMemberToTenant({ tenantId, email, role = 'DEVELOPER', actor = {} }) {
   if (!tenantId || !email) throw new ValidationError('tenantId and email are required');
+  if (role === 'OWNER' && actor.role && actor.role !== 'OWNER') {
+    throw new ForbiddenError('Only a workspace Owner can invite a member with the Owner role');
+  }
   const normalizedEmail = email.trim().toLowerCase();
   let user = await userRepository.findByEmail(normalizedEmail);
 
@@ -673,6 +681,12 @@ export async function updateMemberRoleInTenant({ tenantId, memberUserId, newRole
     throw new NotFoundError('Member not found in this workspace');
   }
 
+  if (actor.role && actor.role !== 'OWNER') {
+    if (existing.role === 'OWNER' || newRole === 'OWNER') {
+      throw new ForbiddenError('Only a workspace Owner can assign or modify the Owner role');
+    }
+  }
+
   if (existing.role === 'OWNER' && newRole !== 'OWNER') {
     const ownerCount = await workspaceMembershipRepository.countOwnersForTenant(tenantId);
     if (ownerCount <= 1) {
@@ -721,6 +735,10 @@ export async function removeMemberFromTenant({ tenantId, memberUserId, actor = {
   const existing = await workspaceMembershipRepository.findByUserAndTenant(memberUserId, tenantId);
   if (!existing) {
     throw new NotFoundError('Member not found in this workspace');
+  }
+
+  if (existing.role === 'OWNER' && actor.role && actor.role !== 'OWNER') {
+    throw new ForbiddenError('Only a workspace Owner can remove another Owner');
   }
 
   if (existing.role === 'OWNER') {

@@ -3,11 +3,11 @@
  * Immutable POJO representing an event.
  */
 
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
 export function createEvent(data = {}) {
   return Object.freeze({
-    id: data.id || uuidv4(),
+    id: data.id || crypto.randomUUID(),
     tenantId: data.tenantId,
     payloadJson: data.payloadJson,
     idempotencyKey: data.idempotencyKey,

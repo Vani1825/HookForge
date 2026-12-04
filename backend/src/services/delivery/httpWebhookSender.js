@@ -122,11 +122,26 @@ function executeHop(resolution, method, body, headers, hopTimeoutMs, hopOptions 
       };
     }
 
+    const signal = hopOptions.signal || null;
+
+    if (signal?.aborted) {
+      return resolve({
+        statusCode: null,
+        headers: null,
+        body: null,
+        sizeBytes: 0,
+        truncated: false,
+        error: 'Aborted during shutdown',
+      });
+    }
+
     let isDone = false;
     let connectTimer = null;
     let readTimer = null;
     let overallTimer = null;
     let socketRef = null;
+    let reqRef = null;
+    let onAbort = null;
 
     const cleanup = () => {
       if (connectTimer) {
@@ -140,6 +155,10 @@ function executeHop(resolution, method, body, headers, hopTimeoutMs, hopOptions 
       if (overallTimer) {
         clearTimeout(overallTimer);
         overallTimer = null;
+      }
+      if (signal && onAbort && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onAbort);
+        onAbort = null;
       }
     };
 
@@ -333,6 +352,28 @@ function executeHop(resolution, method, body, headers, hopTimeoutMs, hopOptions 
       });
     });
 
+    reqRef = req;
+    if (signal && typeof signal.addEventListener === 'function') {
+      onAbort = () => {
+        if (isDone) return;
+        isDone = true;
+        cleanup();
+        const abortErr = new Error('Aborted during shutdown');
+        abortErr.name = 'AbortError';
+        reqRef?.destroy(abortErr);
+        if (socketRef && !socketRef.destroyed) socketRef.destroy();
+        resolve({
+          statusCode: null,
+          headers: null,
+          body: null,
+          sizeBytes: 0,
+          truncated: false,
+          error: 'Aborted during shutdown',
+        });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     req.on('socket', (socket) => {
       socketRef = socket;
       if (socket.connecting) {
@@ -413,6 +454,7 @@ export async function send(url, body, headers = {}, timeoutMs, options = {}) {
   const captureResponse = Boolean(
     options.captureResponse || options.captureResponseBody
   );
+  const signal = options.signal || null;
   let currentUrl = url;
   let currentMethod = (options.method || 'POST').toUpperCase();
   let currentBody = body;
@@ -435,6 +477,15 @@ export async function send(url, body, headers = {}, timeoutMs, options = {}) {
   };
 
   while (true) {
+    if (signal?.aborted) {
+      const elapsedMs = Date.now() - startTime;
+      logger.warn('Webhook delivery aborted during shutdown', {
+        url: sanitizeUrlForLogging(currentUrl),
+        latencyMs: elapsedMs,
+      });
+      return buildResult(null, elapsedMs, 'Aborted during shutdown');
+    }
+
     const elapsedMs = Date.now() - startTime;
     if (elapsedMs >= effectiveTimeoutMs) {
       logger.error('Webhook delivery timed out before dispatch', {

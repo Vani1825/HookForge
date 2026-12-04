@@ -11,6 +11,9 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiKeyAuth } from './middleware/auth.js';
 import { optionalSessionAuth } from './middleware/sessionAuth.js';
 import { corsMiddleware } from './middleware/cors.js';
+import { csrfProtection } from './middleware/csrfProtection.js';
+import { securityHeaders } from './middleware/securityHeaders.js';
+import { requestIdMiddleware } from './utils/requestContext.js';
 import {
   authRateLimiter,
   tenantRateLimiter,
@@ -33,6 +36,9 @@ const app = express();
 // Trust proxy (safe proxy resolution; default is false unless TRUST_PROXY is configured)
 app.set('trust proxy', config.trustProxy);
 
+app.use(securityHeaders);
+app.use(requestIdMiddleware);
+
 // ── Prometheus HTTP instrumentation (applied before all other middleware) ───
 // Records hookforge_http_requests_total and hookforge_http_request_duration_seconds.
 // Excludes /actuator/prometheus itself to avoid circular metrics.
@@ -54,6 +60,9 @@ app.use(corsMiddleware);
 // Cookie parser for browser sessions
 app.use(cookieParser());
 
+// CSRF & origin protection for cookie-authenticated state-changing requests
+app.use(csrfProtection);
+
 // Health check route (no authentication required; rate-limited per IP before database access)
 app.use('/health', healthRateLimiter(), healthRouter);
 
@@ -64,10 +73,11 @@ app.use('/actuator', actuatorRouter);
 // JSON body parser with configured maximum payload size limit
 const jsonParser = express.json({ limit: config.ingest.maxPayloadBytes });
 
-// SaaS Authentication and Account Lifecycle Routes
-app.use('/auth', jsonParser, authRouter);
-app.use('/api/v1/auth', jsonParser, authRouter);
-app.use('/api/auth', jsonParser, authRouter);
+// SaaS Authentication and Account Lifecycle Routes (protected by pre-body IP failed-auth limiter)
+const authLifecycleChain = [authRateLimiter(), jsonParser];
+app.use('/auth', authLifecycleChain, authRouter);
+app.use('/api/v1/auth', authLifecycleChain, authRouter);
+app.use('/api/auth', authLifecycleChain, authRouter);
 
 // API routes with rate limiting, JSON body parsing, session or API key authentication:
 // Execution order:

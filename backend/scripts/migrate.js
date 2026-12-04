@@ -8,23 +8,81 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../src/config/index.js';
+import { buildPoolConfig } from '../src/config/database.js';
+import { sanitizeErrorMessage } from '../src/utils/redaction.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const { Pool } = pg;
 
-const pool = new Pool({
-  host: config.database.host,
-  port: config.database.port,
-  database: config.database.database,
-  user: config.database.user,
-  password: config.database.password,
-});
+/**
+ * Extract numeric version prefix from a Flyway-style migration filename (`V10__name.sql`).
+ * @param {string} filename
+ * @returns {number|null}
+ */
+export function parseMigrationVersion(filename) {
+  const match = /^V(\d+)__.+\.sql$/i.exec(String(filename || ''));
+  return match ? Number(match[1]) : null;
+}
 
-async function runMigrations() {
-  const client = await pool.connect();
+/**
+ * Sort migration filenames numerically by version (`V2` < `V9` < `V10`) with
+ * lexicographic tie-breaking, and reject duplicate version prefixes >= 10.
+ * Existing applied V9 migrations (`V9__endpoint_secret_rotation.sql` and
+ * `V9__rbac_audit_and_security_alerts.sql`) remain supported without renaming.
+ *
+ * @param {Array<string>} files
+ * @returns {Array<string>}
+ */
+export function sortAndValidateMigrationFiles(files) {
+  const sqlFiles = files.filter((file) => file.endsWith('.sql'));
+  const byVersion = new Map();
+
+  for (const file of sqlFiles) {
+    const version = parseMigrationVersion(file);
+    if (version !== null && version >= 10) {
+      const existing = byVersion.get(version) || [];
+      existing.push(file);
+      byVersion.set(version, existing);
+    }
+  }
+
+  for (const [version, matches] of byVersion.entries()) {
+    if (matches.length > 1) {
+      throw new Error(
+        `Duplicate migration version prefix V${version} detected (${matches.join(', ')}). Allocate sequential unique prefixes.`
+      );
+    }
+  }
+
+  return [...sqlFiles].sort((a, b) => {
+    const va = parseMigrationVersion(a);
+    const vb = parseMigrationVersion(b);
+    if (va !== null && vb !== null && va !== vb) {
+      return va - vb;
+    }
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * Run pending SQL migrations against the configured PostgreSQL database.
+ * @param {Object} [options]
+ * @param {Object} [options.dbConfig=config.database] - Database connection config
+ * @param {boolean} [options.quiet=false] - Suppress progress logs when invoked from test setup
+ * @param {boolean} [options.throwOnError=false] - Rethrow errors instead of setting process.exitCode
+ */
+export async function runMigrations({
+  dbConfig = config.database,
+  quiet = false,
+  throwOnError = false,
+} = {}) {
+  const pool = new Pool(buildPoolConfig(dbConfig));
+  const log = quiet ? () => {} : console.log;
+  let client = null;
   try {
-    console.log('Running database migrations...');
+    client = await pool.connect();
+    log('Running database migrations...');
 
     // Ensure migration tracking table exists
     await client.query(`
@@ -41,16 +99,13 @@ async function runMigrations() {
     );
     const appliedSet = new Set(appliedRows.map((r) => r.name));
 
-    // Get all migration files sorted
+    // Get all migration files sorted numerically by version
     const migrationsDir = path.join(__dirname, '../migrations');
-    const files = fs
-      .readdirSync(migrationsDir)
-      .filter((file) => file.endsWith('.sql'))
-      .sort();
+    const files = sortAndValidateMigrationFiles(fs.readdirSync(migrationsDir));
 
     for (const file of files) {
       if (appliedSet.has(file)) {
-        console.log(`Migration ${file} already applied, skipping.`);
+        log(`Migration ${file} already applied, skipping.`);
         continue;
       }
 
@@ -60,7 +115,7 @@ async function runMigrations() {
           "SELECT to_regclass('public.tenants') as exists"
         );
         if (checkTable.rows[0].exists) {
-          console.log(
+          log(
             `Tables already initialized; recording ${file} as applied.`
           );
           await client.query(
@@ -71,7 +126,7 @@ async function runMigrations() {
         }
       }
 
-      console.log(`Applying migration ${file}...`);
+      log(`Applying migration ${file}...`);
       const filePath = path.join(migrationsDir, file);
       const sql = fs.readFileSync(filePath, 'utf8');
 
@@ -83,21 +138,42 @@ async function runMigrations() {
           [file]
         );
         await client.query('COMMIT');
-        console.log(`Migration ${file} applied successfully.`);
+        log(`Migration ${file} applied successfully.`);
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;
       }
     }
 
-    console.log('All migrations completed successfully');
+    log('All migrations completed successfully');
   } catch (error) {
-    console.error('Migration failed:', error.message);
-    process.exit(1);
+    if (throwOnError) {
+      throw error;
+    }
+    console.error(
+      'Migration failed:',
+      sanitizeErrorMessage(error?.message) || 'Unknown migration error'
+    );
+    process.exitCode = 1;
   } finally {
-    client.release();
+    if (client) {
+      client.release();
+    }
     await pool.end();
   }
 }
 
-runMigrations();
+function isDirectExecution() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return path.resolve(process.argv[1]) === __filename;
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectExecution()) {
+  runMigrations();
+}

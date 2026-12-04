@@ -42,13 +42,13 @@ function formatDateRangeBounds(range: DateRangeOption) {
   const formatOpt: Intl.DateTimeFormatOptions = {
     month: 'short',
     day: 'numeric',
-    timeZone: 'UTC',
     ...(range === '24h' ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}),
   }
   const dtf = new Intl.DateTimeFormat('en-US', formatOpt)
   const startStr = dtf.format(start)
   const endStr = dtf.format(now)
-  return `${startStr} – ${endStr} UTC`
+  const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'
+  return `${startStr} – ${endStr} (${tzName})`
 }
 
 function getRangeBoundsISO(range: DateRangeOption) {
@@ -81,7 +81,7 @@ export const AnalyticsPage: React.FC = () => {
   const latestRequestIdRef = useRef(0)
 
   const loadData = useCallback(
-    async (targetRange: DateRangeOption = dateRange) => {
+    async (targetRange: DateRangeOption) => {
       const reqId = ++latestRequestIdRef.current
       setIsLoading(true)
       setError(null)
@@ -93,11 +93,13 @@ export const AnalyticsPage: React.FC = () => {
           service.getOverviewMetrics(filter),
           service.getTimeSeriesMetrics(filter),
           service.getEndpoints(),
-          service.getDeliveries({
-            created_after: filter.created_after,
-            created_before: filter.created_before,
-            limit: 1000,
-          }).catch(() => [] as any),
+          service
+            .getDeliveries({
+              created_after: filter.created_after,
+              created_before: filter.created_before,
+              limit: 1000,
+            })
+            .catch(() => [] as Delivery[]),
         ])
 
         if (reqId !== latestRequestIdRef.current) return
@@ -105,7 +107,7 @@ export const AnalyticsPage: React.FC = () => {
         setMetrics(m)
         setTimeSeries(ts || [])
         setEndpoints(eps || [])
-        setDeliveries(Array.isArray(dels) ? dels : (dels as any)?.data || (dels as any)?.deliveries || [])
+        setDeliveries(Array.isArray(dels) ? dels : [])
       } catch (err: unknown) {
         if (reqId !== latestRequestIdRef.current) return
         const msg = formatErrorMessage(err)
@@ -116,16 +118,23 @@ export const AnalyticsPage: React.FC = () => {
         }
       }
     },
-    [service, dateRange]
+    [service]
   )
 
   useEffect(() => {
-    loadData(dateRange)
+    let isMounted = true
+    const run = async () => {
+      await Promise.resolve()
+      if (isMounted) await loadData(dateRange)
+    }
+    void run()
+    return () => {
+      isMounted = false
+    }
   }, [loadData, mode, dateRange])
 
   const handleRangeChange = (newRange: DateRangeOption) => {
     setDateRange(newRange)
-    loadData(newRange)
   }
 
   const failureRate =
