@@ -1,164 +1,273 @@
 import React, { useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Flame, Mail, Lock, ArrowRight, Sparkles, AlertCircle } from 'lucide-react'
-import { Card, CardContent } from '../components/ui/Card'
-import { Button } from '../components/ui/Button'
-import { Input } from '../components/ui/Input'
+import { Flame, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { AuthAlert } from '../components/auth/AuthAlert'
 import { useAuth } from '../context/AuthContext'
-import { useApp } from '../context/AppContext'
-import { formatErrorMessage } from '../api/client'
+import {
+  mapAuthError,
+  validateLoginFields,
+  type AuthFeedback,
+} from '../utils/authErrorMapper'
+import { cn } from '../utils/cn'
+
+interface LoginLocationState {
+  from?: { pathname?: string }
+  passwordReset?: boolean
+}
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate()
   const location = useLocation()
   const { login } = useAuth()
-  const { setMode, demoModeAllowed } = useApp()
+
+  const locationState = location.state as LoginLocationState | null
+  const from = locationState?.from?.pathname || '/'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({})
+  const [alertError, setAlertError] = useState<AuthFeedback | null>(null)
+  const [successFeedback, setSuccessFeedback] = useState<AuthFeedback | null>(() =>
+    locationState?.passwordReset
+      ? {
+          title: 'Password updated',
+          description: 'Your password has been reset. Sign in with your new credentials.',
+        }
+      : null
+  )
 
-  const stateObj = location.state as { from?: { pathname?: string } } | null
-  const from = stateObj?.from?.pathname || '/'
+  const handleEmailChange = (value: string) => {
+    setEmail(value)
+    if (fieldErrors.email) {
+      setFieldErrors((prev) => ({ ...prev, email: undefined }))
+    }
+    if (alertError) {
+      setAlertError(null)
+    }
+  }
+
+  const handlePasswordChange = (value: string) => {
+    setPassword(value)
+    if (fieldErrors.password) {
+      setFieldErrors((prev) => ({ ...prev, password: undefined }))
+    }
+    if (alertError) {
+      setAlertError(null)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!email.trim() || !password) {
-      setError('Please provide both your email address and password.')
+    setAlertError(null)
+
+    const validationErrors = validateLoginFields({ email, password })
+    if (validationErrors.email || validationErrors.password) {
+      setFieldErrors(validationErrors)
       return
     }
 
+    setFieldErrors({})
+    setSuccessFeedback(null)
     setIsLoading(true)
-    setError(null)
 
     try {
       await login({ email: email.trim(), password })
+      setAlertError(null)
       navigate(from, { replace: true })
     } catch (err: unknown) {
-      setError(formatErrorMessage(err))
+      setAlertError(mapAuthError(err, 'login'))
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleDemoMode = () => {
-    if (!demoModeAllowed) return
-    setMode('demo')
-    navigate('/', { replace: true })
-  }
-
   return (
-    <div className="min-h-screen bg-[#F7F6F2] flex flex-col justify-between p-4 sm:p-6 text-[#202938]">
-      {/* Top Header */}
-      <div className="flex items-center justify-between max-w-5xl w-full mx-auto">
-        <Link to="/" className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#5277D9] text-white flex items-center justify-center shadow-xs">
-            <Flame className="w-5 h-5 text-white" />
-          </div>
-          <span className="font-bold text-[#202938] tracking-tight text-base">HookForge</span>
-        </Link>
-
-        {demoModeAllowed && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleDemoMode}
-            leftIcon={<Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />}
+    <div className="min-h-screen w-full bg-[#F3F4F6] flex items-center justify-center p-4 sm:p-6 md:p-8">
+      {/* Light Outer Frame */}
+      <div className="w-full max-w-[1100px] md:w-[min(1100px,calc(100vw-64px))] md:min-h-[650px] flex flex-col bg-[#ECEFF4] p-3.5 sm:p-5 rounded-[20px] shadow-[0_12px_36px_rgba(15,23,42,0.08)]">
+        {/* Split-Screen Container */}
+        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 rounded-[14px] overflow-hidden bg-white shadow-[0_2px_12px_rgba(15,23,42,0.06)]">
+          {/* Left Panel: Dark Navy with Blue & Teal Gradient Lighting */}
+          <div
+            className="relative flex flex-col justify-between p-8 sm:p-10 md:px-12 md:py-12 text-white min-h-[300px] md:min-h-full"
+            style={{
+              backgroundColor: '#070E23',
+              backgroundImage: [
+                'radial-gradient(circle at 24% 26%, rgba(30, 64, 175, 0.56) 0%, transparent 56%)',
+                'radial-gradient(circle at 86% 32%, rgba(13, 148, 136, 0.42) 0%, transparent 48%)',
+                'radial-gradient(circle at 72% 98%, rgba(109, 40, 217, 0.30) 0%, transparent 46%)',
+              ].join(', '),
+            }}
           >
-            Explore Demo Mode
-          </Button>
-        )}
-      </div>
+            {/* Top-Left Logo & Brand Name */}
+            <Link
+              to="/landing"
+              className="inline-flex items-center gap-2.5 w-fit rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              <div className="w-6 h-6 rounded-md bg-[#0F766E] text-white flex items-center justify-center shadow-xs">
+                <Flame className="w-4 h-4 text-white" />
+              </div>
+              <span className="text-[15px] font-bold text-white tracking-tight leading-none">
+                HookForge
+              </span>
+            </Link>
 
-      {/* Login Card Form */}
-      <div className="max-w-md w-full mx-auto my-8">
-        <Card className="bg-white border border-[#E7E8EC] shadow-sm rounded-2xl overflow-hidden">
-          <div className="p-6 border-b border-[#E7E8EC] bg-[#F7F6F2]/50 text-center space-y-1">
-            <h1 className="text-xl font-bold text-[#202938]">Welcome to HookForge</h1>
-            <p className="text-xs text-[#64748B]">Sign in to your multi-tenant workspace</p>
+            {/* Vertical Middle Headline */}
+            <div className="my-auto py-8 md:py-0">
+              <h2 className="text-[22px] sm:text-[25px] font-bold text-white leading-[1.28] tracking-[-0.02em] max-w-[335px]">
+                The platform for reliable webhook delivery, retries and real-time monitoring.
+              </h2>
+            </div>
+
+            {/* Bottom-Left Supporting Product Statement */}
+            <div className="space-y-3">
+              <p className="text-[12.5px] text-slate-300/90 leading-relaxed max-w-[330px]">
+                Event-driven webhook delivery with exponential backoff, circuit breaking, and
+                real-time observability.
+              </p>
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-full bg-[#3566E8] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                  HF
+                </span>
+                <span className="text-[11.5px] text-slate-400">
+                  HookForge · Multi-tenant webhook platform
+                </span>
+              </div>
+            </div>
           </div>
 
-          <CardContent className="p-6 space-y-5">
-            {error && (
-              <div className="p-3 bg-[#FDF1F0] border border-[#E76B64]/30 rounded-xl flex items-start gap-2.5 text-xs text-[#E76B64]">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5 text-left">
-                <label className="text-xs font-semibold text-[#202938]" htmlFor="login-email">
-                  Work Email
-                </label>
-                <Input
-                  id="login-email"
-                  type="email"
-                  placeholder="name@company.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  leftIcon={<Mail className="w-4 h-4 text-[#64748B]" />}
-                  required
-                />
+          {/* Right Panel: Plain White Login Form */}
+          <div className="bg-white flex items-center justify-center px-7 py-10 sm:px-12 sm:py-12">
+            <div className="w-full max-w-[330px]">
+              <div>
+                <h1 className="text-[22px] font-bold text-[#111827] tracking-tight leading-tight">
+                  Welcome back
+                </h1>
+                <p className="text-[12.5px] text-[#64748B] mt-1">
+                  Sign in to your HookForge workspace.
+                </p>
               </div>
 
-              <div className="space-y-1.5 text-left">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#202938]" htmlFor="login-password">
+              {successFeedback && (
+                <div className="mt-4">
+                  <AuthAlert
+                    variant="success"
+                    title={successFeedback.title}
+                    description={successFeedback.description}
+                  />
+                </div>
+              )}
+
+              {alertError && (
+                <div className="mt-4">
+                  <AuthAlert
+                    variant="error"
+                    title={alertError.title}
+                    description={alertError.description}
+                  />
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+                <div>
+                  <label
+                    htmlFor="login-email"
+                    className="block text-[11.5px] font-semibold text-[#1E293B] mb-1.5"
+                  >
+                    Work email
+                  </label>
+                  <input
+                    id="login-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@company.com"
+                    value={email}
+                    onChange={(e) => handleEmailChange(e.target.value)}
+                    disabled={isLoading}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    className={cn(
+                      'h-10 w-full rounded-[8px] border bg-white px-3.5 text-[13px] text-[#0F172A] placeholder:text-[#94A3B8]',
+                      'focus:border-[#3566E8] focus:outline-none focus:ring-2 focus:ring-[#3566E8]/20',
+                      'disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]',
+                      fieldErrors.email
+                        ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/20'
+                        : 'border-[#D5DBE3]'
+                    )}
+                  />
+                  {fieldErrors.email && (
+                    <p className="mt-1 text-xs text-[#DC2626] font-medium">{fieldErrors.email}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="login-password"
+                    className="block text-[11.5px] font-semibold text-[#1E293B] mb-1.5"
+                  >
                     Password
                   </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => handlePasswordChange(e.target.value)}
+                      disabled={isLoading}
+                      aria-invalid={Boolean(fieldErrors.password)}
+                      className={cn(
+                        'h-10 w-full rounded-[8px] border bg-[#F3F5F8] px-3.5 pr-9 text-[13px] text-[#0F172A] placeholder:text-[#94A3B8]',
+                        'focus:border-[#3566E8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3566E8]/20',
+                        'disabled:cursor-not-allowed disabled:opacity-60',
+                        fieldErrors.password
+                          ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/20'
+                          : 'border-[#E2E8F0]'
+                      )}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide secret input' : 'Show secret input'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      disabled={isLoading}
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-[#64748B] hover:text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3566E8] rounded-r-[8px] cursor-pointer disabled:opacity-50"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  {fieldErrors.password && (
+                    <p className="mt-1 text-xs text-[#DC2626] font-medium">
+                      {fieldErrors.password}
+                    </p>
+                  )}
                 </div>
-                <Input
-                  id="login-password"
-                  type="password"
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  leftIcon={<Lock className="w-4 h-4 text-[#64748B]" />}
-                  required
-                />
-              </div>
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                className="w-full justify-center mt-2"
-                isLoading={isLoading}
-                rightIcon={<ArrowRight className="w-4 h-4" />}
-              >
-                Sign In to Workspace
-              </Button>
-            </form>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="mt-2 h-10 w-full rounded-[8px] bg-[#3566E8] hover:bg-[#2B57D4] active:bg-[#2349B8] text-white text-[13px] font-semibold shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3566E8] focus-visible:ring-offset-2"
+                >
+                  {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{isLoading ? 'Signing in...' : 'Sign in'}</span>
+                </button>
+              </form>
 
-            <div className="pt-2 border-t border-[#E7E8EC] text-center space-y-3">
-              <p className="text-xs text-[#64748B]">
-                Don&apos;t have an account yet?{' '}
-                <Link to="/register" className="font-semibold text-[#5277D9] hover:underline">
+              <p className="mt-4 text-center text-[11.5px] text-[#64748B]">
+                New here?{' '}
+                <Link
+                  to="/register"
+                  className="font-semibold text-[#3566E8] hover:underline"
+                >
                   Create a workspace
                 </Link>
               </p>
-
-              {demoModeAllowed && (
-                <button
-                  type="button"
-                  onClick={handleDemoMode}
-                  className="text-xs text-[#64748B] hover:text-[#202938] flex items-center justify-center gap-1 mx-auto cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#5277D9]" />
-                  <span>Bypass authentication and use local demo mode</span>
-                </button>
-              )}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
-
-      {/* Footer */}
-      <footer className="text-center text-2xs text-[#64748B]">
-        HookForge SaaS Webhook Management • Chitkara University Academic Project
-      </footer>
     </div>
   )
 }

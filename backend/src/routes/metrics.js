@@ -315,7 +315,7 @@ router.get(
 
     // Refresh queue gauges (system-wide, not tenant-scoped, for Prometheus)
     try {
-      const queueMetrics = await metricsService.getQueueMetrics(null).catch(() => null);
+      const queueMetrics = await Promise.resolve(metricsService.getQueueMetrics(null)).catch(() => null);
       if (queueMetrics) {
         updateQueueGauges(queueMetrics);
       }

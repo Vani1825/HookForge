@@ -14,7 +14,7 @@ import { BenchmarkEngine } from './engine.js';
 export const DEFAULT_DEV_API_KEY =
   process.env.BENCHMARK_API_KEY ||
   process.env.DEV_API_KEY ||
-  'whkey_3b854015a87163e6fee3be10377355fb7afb74e0109740e8';
+  '';
 
 export const SCENARIO_NAMES = {
   HEALTH: 'health',

@@ -446,6 +446,15 @@ describe('GET /actuator/prometheus endpoint', () => {
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('up');
   });
+
+  it('handles undefined/non-Promise return from getQueueMetrics safely without throwing', async () => {
+    const metricsSvc = (await import('../../src/services/metrics/metricsService.js')).default;
+    metricsSvc.getQueueMetrics.mockReturnValueOnce(undefined);
+
+    const response = await request(app).get('/actuator/prometheus');
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('hookforge_queue_metrics_available 0');
+  });
 });
 
 // ─── 6. /metrics/prometheus security ─────────────────────────────────────────

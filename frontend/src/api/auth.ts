@@ -50,6 +50,20 @@ export async function fetchCurrentUser(): Promise<AuthSession> {
   return apiClient.get<AuthSession>('/auth/me')
 }
 
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return apiClient.post<{ message: string }>('/auth/password-reset/request', { email })
+}
+
+export async function confirmPasswordReset(
+  token: string,
+  newPassword: string
+): Promise<{ success: boolean; message: string }> {
+  return apiClient.post<{ success: boolean; message: string }>('/auth/password-reset/confirm', {
+    token,
+    newPassword,
+  })
+}
+
 export async function switchActiveWorkspace(workspaceId: string): Promise<WorkspaceSwitchResponse> {
   const res = await apiClient.post<WorkspaceSwitchResponse>('/auth/switch-workspace', { workspaceId })
   if (res?.currentWorkspace?.id && typeof window !== 'undefined') {

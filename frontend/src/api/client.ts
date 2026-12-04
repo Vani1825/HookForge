@@ -165,7 +165,8 @@ class ApiClient {
     const isPublicAuthRoute =
       cleanEndpoint.startsWith('/auth/login') ||
       cleanEndpoint.startsWith('/auth/register') ||
-      cleanEndpoint.startsWith('/auth/logout')
+      cleanEndpoint.startsWith('/auth/logout') ||
+      cleanEndpoint.startsWith('/auth/password-reset')
 
     if (!isPublicAuthRoute) {
       const apiKey = this.getApiKey()

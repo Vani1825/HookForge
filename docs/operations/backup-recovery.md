@@ -39,6 +39,14 @@ recreate the production Redis volume as a recovery shortcut.
 Set and review numeric RTO/RPO targets with the service owner before relying on
 this procedure. Compose volumes are persistence, not backups.
 
+### Verified Isolated Drill Execution Record
+
+- **Timestamp (UTC)**: `2026-12-04T08:17:17.668Z` to `2026-12-04T08:17:22.355Z` (`~4.69s` elapsed)
+- **Dump Artifact**: `pg_dump -U webhooks -d webhooks --format=custom -f /tmp/hookforge_drill.dump` (`51,449` bytes, SHA-256 `40022ca37ce405b7994135d0a8f09daccd3d68e07d2789886db6e22cd6b2a921`)
+- **Restore Target**: Isolated database `webhooks_restore_drill` via `pg_restore --no-owner` (`0` errors/warnings)
+- **Verification**: All `15/15` public schema tables and row counts matched the live `webhooks` database (`schema_migrations: 11`, `tenants: 2`, `users: 4`, `endpoints: 1`, `events: 1`, `deliveries: 1`, `api_keys: 2`) while leaving `webhooks` untouched
+- **Cleanup**: Dropped `webhooks_restore_drill` and removed `/tmp/hookforge_drill.dump`; remaining databases confirmed as `postgres`, `webhooks`, `webhooks_test`
+
 ## Production rollout and migrations
 
 Production app containers start without applying migrations. Before rolling out

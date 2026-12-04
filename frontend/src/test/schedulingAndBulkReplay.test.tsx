@@ -39,6 +39,7 @@ describe('Phase 2, Task 1: Scheduling & Bulk Replay', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    localStorage.setItem('hookforge_app_mode', 'demo')
   })
 
   describe('1. API Client Contracts', () => {

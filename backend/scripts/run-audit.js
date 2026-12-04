@@ -11,8 +11,8 @@ const BACKEND_BASE = `http://localhost:${config.port}`;
 const MOCK_PORT = 9099;
 const MOCK_URL = `http://127.0.0.1:${MOCK_PORT}/webhook`;
 
-const TENANT_A_KEY = 'wh_dev_test_key_001';
-const TENANT_B_KEY = 'wh_dev_test_key_beta_002';
+const TENANT_A_KEY = process.env.AUDIT_TENANT_A_KEY || '';
+const TENANT_B_KEY = process.env.AUDIT_TENANT_B_KEY || '';
 
 const pool = new pg.Pool({
   host: config.database.host,

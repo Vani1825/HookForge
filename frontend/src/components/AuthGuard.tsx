@@ -14,9 +14,9 @@ export const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-3 border-[#5277D9] border-t-transparent rounded-full animate-spin" />
+          <div className="w-8 h-8 border-3 border-[#0F766E] border-t-transparent rounded-full animate-spin" />
           <span className="text-xs text-[#64748B] font-medium tracking-wide">
             Verifying secure session...
           </span>

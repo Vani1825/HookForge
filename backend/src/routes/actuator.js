@@ -86,7 +86,7 @@ router.get('/prometheus', async (req, res) => {
 
     // ── Refresh queue gauges from Phase 3 metricsService (no duplication) ───
     try {
-      const queueMetrics = await metricsService.getQueueMetrics(null).catch(() => null);
+      const queueMetrics = await Promise.resolve(metricsService.getQueueMetrics(null)).catch(() => null);
       if (queueMetrics) {
         updateQueueGauges(queueMetrics);
         queueMetricsAvailable.set(1);

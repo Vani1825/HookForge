@@ -125,6 +125,7 @@ describe('Phase 2 – Vani\'s Task 1: Webhook Templates (Frontend)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    localStorage.setItem('hookforge_app_mode', 'demo')
   })
 
   describe('1. API Client Contracts & Normalization', () => {
