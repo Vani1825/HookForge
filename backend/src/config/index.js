@@ -461,6 +461,7 @@ function validateDatabaseConfig(dbCfg, env, nodeEnv) {
   }
 }
 
+
 function validateRedisConfig(redisCfg, env, nodeEnv) {
   if (redisCfg.url) {
     validateUrlProtocol(redisCfg.url, ['redis:', 'rediss:'], 'REDIS_URL');
@@ -473,18 +474,21 @@ function validateRedisConfig(redisCfg, env, nodeEnv) {
   let effectivePassword = redisCfg.password;
   if (!effectivePassword && redisCfg.url) {
     const parsed = validateUrlProtocol(redisCfg.url, ['redis:', 'rediss:'], 'REDIS_URL');
-    effectivePassword = parsed.password ? decodeURIComponent(parsed.password) : null;
+    effectivePassword = parsed.password
+      ? decodeURIComponent(parsed.password)
+      : null;
   }
 
-  if (!effectivePassword || String(effectivePassword).trim() === '') {
-    throw new Error(
-      'REDIS_PASSWORD (or password in REDIS_URL) is required in production when Redis is enabled'
-    );
-  }
-  if (WEAK_PASSWORDS.has(String(effectivePassword).trim().toLowerCase())) {
+  // Password is optional for private Redis services that do not require authentication.
+  // If a password is supplied, reject weak/default values.
+  if (
+    effectivePassword &&
+    WEAK_PASSWORDS.has(String(effectivePassword).trim().toLowerCase())
+  ) {
     throw new Error('REDIS_PASSWORD must not use a weak or default value in production');
   }
 }
+
 
 /**
  * Validate a loaded configuration object against Zod schema, invariants, and environment policy.
