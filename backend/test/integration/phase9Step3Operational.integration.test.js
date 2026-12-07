@@ -14,7 +14,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import crypto from 'crypto';
 import config from '../../src/config/index.js';
 import { query } from '../../src/config/database.js';
-import { initRedis, getRedisClient, isRedisCommandReady } from '../../src/config/redis.js';
+import { initRedis, getRedisClient, closeRedis, isRedisCommandReady } from '../../src/config/redis.js';
 import deliveryService from '../../src/services/delivery/deliveryService.js';
 import deliveryRepository from '../../src/repositories/jdbc/deliveryRepository.js';
 import endpointRepository from '../../src/repositories/jdbc/endpointRepository.js';
@@ -25,6 +25,7 @@ import cacheService from '../../src/services/cache/cacheService.js';
 import { assertIsolatedTestDatabase } from '../setup/testDbEnv.js';
 
 describe('Phase 9 Step 3: Operational Hardening & Scalability Integration', { timeout: 30000 }, () => {
+  const originalRedisEnabled = config.redis.enabled;
   let redisAvailable = false;
 
   async function cleanDb() {
@@ -109,6 +110,8 @@ describe('Phase 9 Step 3: Operational Hardening & Scalability Integration', { ti
 
   afterAll(async () => {
     await cleanDb();
+    config.redis.enabled = originalRedisEnabled;
+    await closeRedis().catch(() => {});
   });
 
   it('bulk replays large batches in set-based queries, preserves attempt history, and prevents concurrent duplicate replays', async () => {
