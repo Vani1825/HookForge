@@ -199,6 +199,30 @@ function attachClientListeners(client) {
 }
 
 /**
+ * Strip empty URL credentials (for example `redis://default:@host:6379`) when no
+ * password is supplied so ioredis connects without issuing an `AUTH` command.
+ *
+ * @param {string} rawUrl
+ * @param {boolean} hasExplicitPassword
+ * @returns {string}
+ */
+function normalizeRedisUrlCredentials(rawUrl, hasExplicitPassword) {
+  if (!rawUrl || hasExplicitPassword) {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.password) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
  * Create a new configured ioredis client.
  *
  * @param {Object} [overrides] - Custom options or mock overrides
@@ -223,16 +247,32 @@ export function createRedisClient(overrides = {}) {
     ...overrides,
   };
 
-  if (redisConfig.password && !overrides.password) {
-    baseOptions.password = redisConfig.password;
+  if (
+    baseOptions.password === null ||
+    baseOptions.password === undefined ||
+    (typeof baseOptions.password === 'string' && baseOptions.password.trim() === '')
+  ) {
+    delete baseOptions.password;
+  }
+
+  const configuredPassword =
+    typeof redisConfig.password === 'string' && redisConfig.password.trim() !== ''
+      ? redisConfig.password
+      : null;
+
+  if (configuredPassword && overrides.password === undefined) {
+    baseOptions.password = configuredPassword;
   }
   if (redisConfig.db !== undefined && overrides.db === undefined) {
     baseOptions.db = redisConfig.db;
   }
 
+  const hasExplicitPassword = Boolean(baseOptions.password);
+
   let client;
   if (redisConfig.url && !overrides.host) {
-    client = new Redis(redisConfig.url, baseOptions);
+    const connectionUrl = normalizeRedisUrlCredentials(redisConfig.url, hasExplicitPassword);
+    client = new Redis(connectionUrl, baseOptions);
   } else {
     client = new Redis({
       host: overrides.host || redisConfig.host || 'localhost',
