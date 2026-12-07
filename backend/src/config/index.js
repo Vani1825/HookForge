@@ -368,6 +368,7 @@ const configSchema = z.object({
   }),
   redis: z.object({
     enabled: z.boolean(),
+    allowUnauthenticated: z.boolean(),
     url: z.string().nullable(),
     host: z.string().trim().min(1),
     port: z.number().int().min(1).max(65535),
@@ -477,8 +478,11 @@ function validateRedisConfig(redisCfg, env, nodeEnv) {
   }
 
   if (!effectivePassword || String(effectivePassword).trim() === '') {
+    if (redisCfg.allowUnauthenticated) {
+      return;
+    }
     throw new Error(
-      'REDIS_PASSWORD (or password in REDIS_URL) is required in production when Redis is enabled'
+      'REDIS_PASSWORD (or password in REDIS_URL) is required in production when Redis is enabled; set REDIS_ALLOW_UNAUTHENTICATED=true only for trusted private/internal Redis networks'
     );
   }
   if (WEAK_PASSWORDS.has(String(effectivePassword).trim().toLowerCase())) {
@@ -579,6 +583,15 @@ export function loadConfig(env = process.env) {
     explicitRedisEnabled !== null
       ? explicitRedisEnabled
       : Boolean(env.REDIS_URL || env.REDIS_HOST);
+  const redisPassword =
+    env.REDIS_PASSWORD && String(env.REDIS_PASSWORD).trim() !== ''
+      ? String(env.REDIS_PASSWORD)
+      : null;
+  const redisAllowUnauthenticated = parseBoolean(
+    env.REDIS_ALLOW_UNAUTHENTICATED,
+    false,
+    'REDIS_ALLOW_UNAUTHENTICATED'
+  );
 
   const cfg = {
     // Server
@@ -834,10 +847,11 @@ export function loadConfig(env = process.env) {
     // Redis Caching and Distributed Rate Limiting configuration
     redis: {
       enabled: redisEnabled,
+      allowUnauthenticated: redisAllowUnauthenticated,
       url: env.REDIS_URL ? String(env.REDIS_URL).trim() : null,
       host: (env.REDIS_HOST && String(env.REDIS_HOST).trim()) || 'localhost',
       port: parsePort(env.REDIS_PORT, 6379, 'REDIS_PORT'),
-      password: env.REDIS_PASSWORD || null,
+      password: redisPassword,
       db: parseNonNegativeSafeInt(env.REDIS_DB, 0, 'REDIS_DB'),
       keyPrefix: env.REDIS_KEY_PREFIX || 'hookforge:',
       connectTimeoutMs: parsePositiveSafeInt(

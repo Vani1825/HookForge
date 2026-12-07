@@ -2,10 +2,12 @@
  * Tests for Redis configuration, connection lifecycle, and health probing.
  */
 
+import net from 'net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   calculateRetryDelay,
   sanitizeRedisOptions,
+  createRedisClient,
   initRedis,
   isRedisHealthy,
   closeRedis,
@@ -205,6 +207,146 @@ describe('Redis Configuration & Lifecycle', () => {
       } finally {
         config.redis.enabled = originalEnabled;
         config.nodeEnv = originalNodeEnv;
+      }
+    });
+  });
+
+  describe('createRedisClient', () => {
+    it('omits AUTH credentials for unauthenticated Render-style URLs and empty-password URLs', async () => {
+      const originalRedis = { ...config.redis };
+      config.redis.enabled = true;
+      config.redis.allowUnauthenticated = true;
+      config.redis.password = '   ';
+      config.redis.url = 'redis://red-d0abc123:6379';
+
+      const client1 = createRedisClient();
+      try {
+        expect(client1.options.host).toBe('red-d0abc123');
+        expect(client1.options.port).toBe(6379);
+        expect(client1.options.username).toBeNull();
+        expect(client1.options.password).toBeNull();
+      } finally {
+        client1.disconnect(false);
+      }
+
+      config.redis.password = null;
+      config.redis.url = 'redis://default:@red-d0abc123:6379';
+      const client2 = createRedisClient();
+      try {
+        expect(client2.options.host).toBe('red-d0abc123');
+        expect(client2.options.port).toBe(6379);
+        expect(client2.options.username).toBeNull();
+        expect(client2.options.password).toBeNull();
+      } finally {
+        client2.disconnect(false);
+        Object.assign(config.redis, originalRedis);
+      }
+    });
+
+    it('preserves credentials for authenticated Redis URLs and explicit passwords', () => {
+      const originalRedis = { ...config.redis };
+      config.redis.enabled = true;
+      config.redis.password = null;
+      config.redis.url = 'redis://default:StrongSecret123@red-d0abc123:6379';
+
+      const client1 = createRedisClient();
+      try {
+        expect(client1.options.username).toBe('default');
+        expect(client1.options.password).toBe('StrongSecret123');
+      } finally {
+        client1.disconnect(false);
+      }
+
+      config.redis.url = 'redis://red-d0abc123:6379';
+      config.redis.password = 'ExplicitStrongSecret123';
+      const client2 = createRedisClient();
+      try {
+        expect(client2.options.password).toBe('ExplicitStrongSecret123');
+      } finally {
+        client2.disconnect(false);
+        Object.assign(config.redis, originalRedis);
+      }
+    });
+
+    it('connects and pings an unauthenticated Redis server without sending AUTH', async () => {
+      const originalRedis = { ...config.redis };
+      const receivedCommands = [];
+      const sockets = new Set();
+
+      const server = net.createServer((socket) => {
+        sockets.add(socket);
+        let buffer = '';
+        socket.on('close', () => sockets.delete(socket));
+        socket.on('data', (chunk) => {
+          buffer += chunk.toString('utf8');
+          while (buffer.length > 0) {
+            if (!buffer.startsWith('*')) {
+              const lineEnd = buffer.indexOf('\r\n');
+              if (lineEnd === -1) break;
+              const inline = buffer.slice(0, lineEnd).trim().split(/\s+/);
+              buffer = buffer.slice(lineEnd + 2);
+              const cmd = (inline[0] || '').toUpperCase();
+              receivedCommands.push(cmd);
+              socket.write(cmd === 'PING' ? '+PONG\r\n' : '+OK\r\n');
+              continue;
+            }
+            const lines = buffer.split('\r\n');
+            const argCount = Number(lines[0].slice(1));
+            const neededLines = 1 + argCount * 2;
+            if (!Number.isInteger(argCount) || lines.length <= neededLines) {
+              break;
+            }
+            const args = [];
+            let offset = lines[0].length + 2;
+            let valid = true;
+            for (let i = 0; i < argCount; i++) {
+              const lenLine = lines[1 + i * 2];
+              const valLine = lines[2 + i * 2];
+              if (!lenLine.startsWith('$')) {
+                valid = false;
+                break;
+              }
+              args.push(valLine);
+              offset += lenLine.length + 2 + valLine.length + 2;
+            }
+            if (!valid) break;
+            buffer = buffer.slice(offset);
+            const cmd = (args[0] || '').toUpperCase();
+            receivedCommands.push(cmd);
+            if (cmd === 'AUTH') {
+              socket.write('-ERR AUTH called without password\r\n');
+            } else if (cmd === 'PING') {
+              socket.write('+PONG\r\n');
+            } else if (cmd === 'INFO') {
+              socket.write('$0\r\n\r\n');
+            } else {
+              socket.write('+OK\r\n');
+            }
+          }
+        });
+      });
+
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+
+      config.redis.enabled = true;
+      config.redis.allowUnauthenticated = true;
+      config.redis.password = null;
+      config.redis.url = `redis://127.0.0.1:${port}`;
+      config.redis.db = 0;
+
+      const client = createRedisClient({ enableReadyCheck: false });
+      try {
+        await client.connect();
+        const pong = await client.ping();
+        expect(pong).toBe('PONG');
+        expect(receivedCommands).toContain('PING');
+        expect(receivedCommands).not.toContain('AUTH');
+      } finally {
+        client.disconnect(false);
+        for (const s of sockets) s.destroy();
+        await new Promise((resolve) => server.close(resolve));
+        Object.assign(config.redis, originalRedis);
       }
     });
   });

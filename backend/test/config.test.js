@@ -228,6 +228,85 @@ describe('Strict Configuration Parsers & Production Validation', () => {
     ).not.toThrow();
   });
 
+  it('requires REDIS_ALLOW_UNAUTHENTICATED=true for unauthenticated production Redis (Render Key Value)', () => {
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          REDIS_HOST: undefined,
+          REDIS_PORT: undefined,
+          REDIS_PASSWORD: '',
+          REDIS_URL: 'redis://red-d0abc123:6379',
+        })
+      )
+    ).toThrow(/REDIS_PASSWORD/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          REDIS_HOST: undefined,
+          REDIS_PORT: undefined,
+          REDIS_PASSWORD: '',
+          REDIS_URL: 'redis://red-d0abc123:6379',
+          REDIS_ALLOW_UNAUTHENTICATED: 'false',
+        })
+      )
+    ).toThrow(/REDIS_PASSWORD/);
+
+    const allowedUrlCfg = loadConfig(
+      validProductionEnv({
+        REDIS_HOST: undefined,
+        REDIS_PORT: undefined,
+        REDIS_PASSWORD: '   ',
+        REDIS_URL: 'redis://red-d0abc123:6379',
+        REDIS_ALLOW_UNAUTHENTICATED: 'true',
+      })
+    );
+    expect(allowedUrlCfg.redis.enabled).toBe(true);
+    expect(allowedUrlCfg.redis.allowUnauthenticated).toBe(true);
+    expect(allowedUrlCfg.redis.url).toBe('redis://red-d0abc123:6379');
+    expect(allowedUrlCfg.redis.password).toBeNull();
+
+    const allowedHostCfg = loadConfig(
+      validProductionEnv({
+        REDIS_HOST: 'red-d0abc123',
+        REDIS_PASSWORD: undefined,
+        REDIS_ALLOW_UNAUTHENTICATED: 'true',
+      })
+    );
+    expect(allowedHostCfg.redis.enabled).toBe(true);
+    expect(allowedHostCfg.redis.allowUnauthenticated).toBe(true);
+    expect(allowedHostCfg.redis.password).toBeNull();
+
+    const authUrlCfg = loadConfig(
+      validProductionEnv({
+        REDIS_HOST: undefined,
+        REDIS_PORT: undefined,
+        REDIS_PASSWORD: undefined,
+        REDIS_URL: 'redis://default:StrongProdRedisPassword!987@red-d0abc123:6379',
+      })
+    );
+    expect(authUrlCfg.redis.enabled).toBe(true);
+    expect(authUrlCfg.redis.allowUnauthenticated).toBe(false);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          REDIS_URL: 'redis://red-d0abc123:6379',
+          REDIS_PASSWORD: 'password',
+          REDIS_ALLOW_UNAUTHENTICATED: 'true',
+        })
+      )
+    ).toThrow(/weak or default/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          REDIS_ALLOW_UNAUTHENTICATED: 'maybe',
+        })
+      )
+    ).toThrow(/REDIS_ALLOW_UNAUTHENTICATED/);
+  });
+
   it('rejects wildcard CORS and SSRF_ALLOW_LOCAL in production', () => {
     expect(() =>
       loadConfig(validProductionEnv({ ALLOWED_ORIGINS: '*' }))
