@@ -61,26 +61,33 @@ export function csrfProtection(req, res, next) {
     return next();
   }
 
-  // 1. Block explicit cross-site Fetch Metadata signal
-  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-  if (secFetchSite === 'cross-site') {
-    return next(new ForbiddenError('CSRF verification failed: cross-site request blocked'));
-  }
-
-  // 2. Reject browser form / simple content types on cookie-authenticated mutations
+  // 1. Reject browser form / simple content types on cookie-authenticated mutations first
   const contentType = String(req.headers['content-type'] || '').toLowerCase();
   if (BLOCKED_SIMPLE_CONTENT_TYPES.some((blocked) => contentType.startsWith(blocked))) {
     return next(new ForbiddenError('CSRF verification failed: unsupported content type for cookie session'));
   }
 
-  // 3. Verify Origin (or Referer fallback) matches request host or allowed CORS origins
   const isProduction = config.nodeEnv === 'production';
   const rawOrigin = req.headers.origin;
+  const originTrusted = Boolean(
+    rawOrigin &&
+      (isSameRequestHost(rawOrigin, req) ||
+        isOriginAllowed(rawOrigin, isProduction, config.cors.allowedOrigins))
+  );
+
+  // 2. Block explicit cross-site Fetch Metadata signal unless cross-site cookies are explicitly
+  // configured (COOKIE_SAME_SITE=none) AND the request carries a strictly allowed Origin.
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    const allowCrossSite = config.cookie?.sameSite === 'none' && originTrusted;
+    if (!allowCrossSite) {
+      return next(new ForbiddenError('CSRF verification failed: cross-site request blocked'));
+    }
+  }
+
+  // 3. Verify Origin (or Referer fallback) matches request host or allowed CORS origins
   if (rawOrigin) {
-    const allowed =
-      isSameRequestHost(rawOrigin, req) ||
-      isOriginAllowed(rawOrigin, isProduction, config.cors.allowedOrigins);
-    if (!allowed) {
+    if (!originTrusted) {
       return next(new ForbiddenError('CSRF verification failed: untrusted request origin'));
     }
     return next();

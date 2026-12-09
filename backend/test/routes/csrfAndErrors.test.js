@@ -151,6 +151,61 @@ describe('Phase 6 Group 1: CSRF Protection & Validation Error Standardization', 
       expect(res.status).toBe(200);
       expect(res.body.mutated).toBe(true);
     });
+
+    it('allows trusted cross-site JSON mutations only when COOKIE_SAME_SITE=none and Origin is allowed', async () => {
+      const originalNodeEnv = config.nodeEnv;
+      const originalCookie = { ...config.cookie };
+      const originalOrigins = [...config.cors.allowedOrigins];
+
+      config.nodeEnv = 'production';
+      config.cookie.sameSite = 'none';
+      config.cookie.secure = true;
+      config.cors.allowedOrigins = ['https://hookforge-ui.onrender.com'];
+
+      try {
+        const allowedRes = await request(app)
+          .post('/mutate')
+          .set('Cookie', [`${SESSION_COOKIE_NAME}=sess_abc123`])
+          .set('Sec-Fetch-Site', 'cross-site')
+          .set('Origin', 'https://hookforge-ui.onrender.com')
+          .send({ ok: true });
+
+        expect(allowedRes.status).toBe(200);
+        expect(allowedRes.body.mutated).toBe(true);
+
+        const untrustedOriginRes = await request(app)
+          .post('/mutate')
+          .set('Cookie', [`${SESSION_COOKIE_NAME}=sess_abc123`])
+          .set('Sec-Fetch-Site', 'cross-site')
+          .set('Origin', 'https://attacker.example.com')
+          .send({ ok: true });
+
+        expect(untrustedOriginRes.status).toBe(403);
+
+        const missingOriginRes = await request(app)
+          .post('/mutate')
+          .set('Cookie', [`${SESSION_COOKIE_NAME}=sess_abc123`])
+          .set('Sec-Fetch-Site', 'cross-site')
+          .send({ ok: true });
+
+        expect(missingOriginRes.status).toBe(403);
+
+        const simpleFormRes = await request(app)
+          .post('/mutate')
+          .set('Cookie', [`${SESSION_COOKIE_NAME}=sess_abc123`])
+          .set('Sec-Fetch-Site', 'cross-site')
+          .set('Origin', 'https://hookforge-ui.onrender.com')
+          .set('Content-Type', 'application/x-www-form-urlencoded')
+          .send('ok=true');
+
+        expect(simpleFormRes.status).toBe(403);
+      } finally {
+        config.nodeEnv = originalNodeEnv;
+        config.cookie.sameSite = originalCookie.sameSite;
+        config.cookie.secure = originalCookie.secure;
+        config.cors.allowedOrigins = originalOrigins;
+      }
+    });
   });
 
   describe('Standardized 400 Validation Error Responses', () => {

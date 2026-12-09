@@ -31,6 +31,7 @@ import { MOCK_TENANT } from '../mocks/mockData'
 import { mockStore } from '../mocks/mockStore'
 import * as authApi from '../api/auth'
 import { formatErrorMessage } from '../api/client'
+import { resolveDefaultApiBaseUrl } from '../utils/appMode'
 import type {
   ApiKeyItem,
   WorkspaceMember,
@@ -262,8 +263,7 @@ export const SettingsPage: React.FC = () => {
   }, [currentWorkspace?.id, loadApiKeys, loadMembers, loadAuditLogs, loadSecurityAlerts])
 
   const handleResetSettings = () => {
-    const defaultUrl =
-      import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:8081')
+    const defaultUrl = resolveDefaultApiBaseUrl()
     const defaultKey = ''
     setInputBaseUrl(defaultUrl)
     setInputApiKey(defaultKey)

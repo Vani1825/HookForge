@@ -30,13 +30,24 @@ const isProduction = () => config.nodeEnv === 'production';
  * Standard cookie configuration
  */
 function getCookieOptions(maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
+  const sameSite = config.cookie?.sameSite || 'lax';
+  const secure =
+    config.cookie?.secure !== undefined
+      ? config.cookie.secure
+      : isProduction() || sameSite === 'none';
   return {
     httpOnly: true,
-    secure: isProduction(),
-    sameSite: 'lax',
+    secure,
+    sameSite,
     path: '/',
     maxAge: maxAgeMs,
   };
+}
+
+function clearAuthCookies(res) {
+  const { maxAge: _maxAge, ...base } = getCookieOptions();
+  res.clearCookie(SESSION_COOKIE_NAME, base);
+  res.clearCookie(WORKSPACE_COOKIE_NAME, { ...base, httpOnly: false });
 }
 
 /**
@@ -146,8 +157,7 @@ router.post('/logout', async (req, res, next) => {
     if (token) {
       await authService.logout(token, req.tenantId || null);
     }
-    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
-    res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
+    clearAuthCookies(res);
     res.status(200).json({ success: true, message: 'Logged out successfully' });
   } catch (err) {
     next(err);
@@ -176,8 +186,7 @@ router.get('/me', async (req, res, next) => {
     const me = await authService.getMe(token, requestedTenantId);
     if (!me) {
       await recordAuthFailure(getClientIp(req)).catch(() => {});
-      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
-      res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
+      clearAuthCookies(res);
       return res.status(401).json({
         error: 'Unauthorized',
         message: 'Session is invalid or has expired',
@@ -267,8 +276,7 @@ router.post(
       }
       const { token, newPassword } = req.body;
       await authService.resetPassword(token, newPassword);
-      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
-      res.clearCookie(WORKSPACE_COOKIE_NAME, { path: '/' });
+      clearAuthCookies(res);
       res.status(200).json({ success: true, message: 'Password has been reset successfully' });
     } catch (err) {
       if (err?.statusCode === 401 || err?.name === 'UnauthorizedError') {

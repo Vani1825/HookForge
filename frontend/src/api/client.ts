@@ -68,9 +68,7 @@ export interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined | null>
 }
 
-import { STORAGE_KEY_BASE_URL } from '../utils/appMode'
-
-const DEFAULT_DEV_BASE_URL = 'http://localhost:8081'
+import { STORAGE_KEY_BASE_URL, resolveInitialApiBaseUrl } from '../utils/appMode'
 
 class ApiClient {
   private runtimeBaseUrl: string | null = null
@@ -117,9 +115,7 @@ class ApiClient {
     if (this.runtimeBaseUrl) return this.runtimeBaseUrl
     const customBase =
       typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY_BASE_URL) : null
-    if (customBase && customBase.trim()) return customBase.trim().replace(/\/+$/, '')
-    const fallbackUrl = import.meta.env.PROD ? '' : DEFAULT_DEV_BASE_URL
-    return (import.meta.env.VITE_API_BASE_URL || fallbackUrl).replace(/\/+$/, '')
+    return resolveInitialApiBaseUrl(import.meta.env, customBase)
   }
 
   private getApiKey(): string | null {
@@ -299,8 +295,9 @@ class ApiClient {
       }
 
       const message = error instanceof Error ? error.message : 'Network request failed'
+      const targetDescription = baseUrl || 'current origin (VITE_API_BASE_URL is not configured)'
       throw new ApiError(
-        `Failed to connect to HookForge backend at ${baseUrl}. Ensure backend is running. (${message})`,
+        `Failed to connect to HookForge backend at ${targetDescription}. Ensure backend is running. (${message})`,
         0,
         error
       )

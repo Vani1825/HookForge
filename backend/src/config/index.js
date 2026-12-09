@@ -131,6 +131,21 @@ function parseTimeoutMs(val, defaultMs, varName) {
   return ms;
 }
 
+const ALLOWED_COOKIE_SAME_SITE = new Set(['lax', 'strict', 'none']);
+
+export function parseCookieSameSite(val) {
+  if (val === undefined || val === null || String(val).trim() === '') {
+    return 'lax';
+  }
+  const normalized = String(val).trim().toLowerCase();
+  if (!ALLOWED_COOKIE_SAME_SITE.has(normalized)) {
+    throw new Error(
+      `COOKIE_SAME_SITE must be one of: ${Array.from(ALLOWED_COOKIE_SAME_SITE).join(', ')}`
+    );
+  }
+  return normalized;
+}
+
 const ALLOWED_SERVICE_ROLES = new Set(['all', 'api', 'worker']);
 
 export function parseServiceRole(val) {
@@ -246,7 +261,8 @@ export function parseAllowedOrigins(originsStr, nodeEnv) {
     const list = originsStr
       .split(',')
       .map((s) => s.trim())
-      .filter(Boolean);
+      .filter(Boolean)
+      .map((s) => (s === '*' ? '*' : s.replace(/\/+$/, '')));
     if (nodeEnv === 'production') {
       return list.filter((origin) => origin !== '*');
     }
@@ -356,6 +372,10 @@ const configSchema = z.object({
   }),
   cors: z.object({
     allowedOrigins: z.array(z.string()),
+  }),
+  cookie: z.object({
+    sameSite: z.enum(['lax', 'strict', 'none']),
+    secure: z.boolean(),
   }),
   actuator: z.object({
     token: z.string().nullable(),
@@ -547,6 +567,17 @@ export function validateConfig(cfg, env = process.env) {
   validateEncryptionKey(cfg.security.webhookSecretEncryptionKey, cfg.nodeEnv);
   validateDatabaseConfig(cfg.database, env, cfg.nodeEnv);
   validateRedisConfig(cfg.redis, env, cfg.nodeEnv);
+
+  if (cfg.cookie.sameSite === 'none') {
+    if (!cfg.cookie.secure) {
+      throw new Error('COOKIE_SECURE must be true when COOKIE_SAME_SITE=none');
+    }
+    if (cfg.nodeEnv === 'production' && cfg.cors.allowedOrigins.length === 0) {
+      throw new Error(
+        'ALLOWED_ORIGINS must configure at least one explicit origin in production when COOKIE_SAME_SITE=none'
+      );
+    }
+  }
 
   return cfg;
 }
@@ -753,6 +784,16 @@ export function loadConfig(env = process.env) {
         nodeEnv
       ),
     },
+
+    // Browser session cookie configuration
+    cookie: (() => {
+      const sameSite = parseCookieSameSite(env.COOKIE_SAME_SITE);
+      const explicitSecure = parseBoolean(env.COOKIE_SECURE, null, 'COOKIE_SECURE');
+      return {
+        sameSite,
+        secure: explicitSecure !== null ? explicitSecure : isProduction || sameSite === 'none',
+      };
+    })(),
 
     // Security & Encryption configuration
     security: {
