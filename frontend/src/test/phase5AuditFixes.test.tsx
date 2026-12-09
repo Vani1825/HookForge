@@ -2,7 +2,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { isDemoModeAllowed, resolveInitialAppMode } from '../utils/appMode'
+import {
+  isDemoModeAllowed,
+  resolveDefaultApiBaseUrl,
+  resolveInitialApiBaseUrl,
+  resolveInitialAppMode,
+} from '../utils/appMode'
 import {
   parseLocalDateBoundary,
   toLocalDateBoundaryIso,
@@ -111,6 +116,46 @@ describe('Phase 5 Frontend Audit Fixes & Hardening', () => {
           null
         )
       ).toBe('demo')
+    })
+
+    it('resolves production API URL from VITE_API_BASE_URL and never falls back to localhost in PROD', () => {
+      expect(
+        resolveDefaultApiBaseUrl({
+          PROD: true,
+          MODE: 'production',
+          VITE_API_BASE_URL: 'https://hookforge-api.onrender.com/',
+        })
+      ).toBe('https://hookforge-api.onrender.com')
+
+      expect(
+        resolveDefaultApiBaseUrl({
+          PROD: true,
+          MODE: 'production',
+          VITE_API_BASE_URL: '   ',
+        })
+      ).toBe('')
+
+      expect(
+        resolveInitialApiBaseUrl(
+          {
+            PROD: true,
+            MODE: 'production',
+            VITE_API_BASE_URL: 'https://hookforge-api.onrender.com',
+          },
+          'http://localhost:8081'
+        )
+      ).toBe('https://hookforge-api.onrender.com')
+
+      expect(
+        resolveInitialApiBaseUrl(
+          {
+            PROD: true,
+            MODE: 'production',
+            VITE_API_BASE_URL: 'https://hookforge-api.onrender.com',
+          },
+          'https://custom-api.hookforge.dev/'
+        )
+      ).toBe('https://custom-api.hookforge.dev')
     })
   })
 

@@ -338,4 +338,37 @@ describe('Strict Configuration Parsers & Production Validation', () => {
     const cfg = loadConfig(validProductionEnv({ REDIS_COMMAND_TIMEOUT_MS: '4500' }));
     expect(cfg.redis.commandTimeoutMs).toBe(4500);
   });
+
+  it('validates cross-site cookie settings and normalizes ALLOWED_ORIGINS trailing slashes', () => {
+    const defaultCfg = loadConfig(validProductionEnv());
+    expect(defaultCfg.cookie.sameSite).toBe('lax');
+    expect(defaultCfg.cookie.secure).toBe(true);
+
+    const renderCfg = loadConfig(
+      validProductionEnv({
+        ALLOWED_ORIGINS: 'https://hookforge-ui.onrender.com/',
+        COOKIE_SAME_SITE: 'none',
+      })
+    );
+    expect(renderCfg.cookie.sameSite).toBe('none');
+    expect(renderCfg.cookie.secure).toBe(true);
+    expect(renderCfg.cors.allowedOrigins).toEqual(['https://hookforge-ui.onrender.com']);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ COOKIE_SAME_SITE: 'none', COOKIE_SECURE: 'false' }))
+    ).toThrow(/COOKIE_SECURE/);
+
+    expect(() =>
+      loadConfig(
+        validProductionEnv({
+          ALLOWED_ORIGINS: '',
+          COOKIE_SAME_SITE: 'none',
+        })
+      )
+    ).toThrow(/ALLOWED_ORIGINS/);
+
+    expect(() =>
+      loadConfig(validProductionEnv({ COOKIE_SAME_SITE: 'invalid' }))
+    ).toThrow(/COOKIE_SAME_SITE/);
+  });
 });

@@ -8,6 +8,7 @@ import {
 } from '../utils/healthStatus'
 import {
   isDemoModeAllowed,
+  resolveInitialApiBaseUrl,
   resolveInitialAppMode,
   STORAGE_KEY_BASE_URL,
   STORAGE_KEY_MODE,
@@ -131,12 +132,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [mode, setModeState] = useState<AppMode>(() => resolveInitialAppMode())
 
-  const [baseUrl, setBaseUrlState] = useState<string>(() => {
-    const saved =
-      typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY_BASE_URL) : null
-    if (saved && saved.trim()) return saved.trim()
-    return import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:8081')
-  })
+  const [baseUrl, setBaseUrlState] = useState<string>(() => resolveInitialApiBaseUrl())
 
   // Runtime API key is held in memory only (never stored in localStorage)
   const [apiKey, setApiKeyState] = useState<string>(() => {

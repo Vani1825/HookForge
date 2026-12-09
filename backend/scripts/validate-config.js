@@ -13,6 +13,8 @@ console.log('HookForge configuration validated successfully:', {
   databaseSsl: Boolean(config.database.ssl),
   redisEnabled: config.redis.enabled,
   redisAllowUnauthenticated: config.redis.allowUnauthenticated,
+  cookieSameSite: config.cookie.sameSite,
+  trustProxy: Boolean(config.trustProxy),
   encryptionKeyConfigured: Boolean(config.security.webhookSecretEncryptionKey),
   actuatorTokenConfigured: Boolean(config.actuator.token),
 });

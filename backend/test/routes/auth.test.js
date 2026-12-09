@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import config from '../../src/config/index.js';
 import authRouter from '../../src/routes/auth.js';
 import { errorHandler } from '../../src/middleware/errorHandler.js';
 
@@ -221,6 +222,40 @@ describe('Auth Routes (SaaS)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
+    });
+
+    it('should emit and clear SameSite=None; Secure cookies when cross-site cookie mode is enabled', async () => {
+      const originalCookie = { ...config.cookie };
+      config.cookie.sameSite = 'none';
+      config.cookie.secure = true;
+      mockService.login.mockResolvedValue({
+        user: mockUser,
+        currentWorkspace: mockWorkspace,
+        workspaces: [mockWorkspace],
+        sessionToken: 'sess_cross_site',
+      });
+      mockService.logout.mockResolvedValue(true);
+
+      try {
+        const loginRes = await request(app)
+          .post('/auth/login')
+          .send({ email: 'test@example.com', password: 'Password123!' });
+
+        expect(loginRes.status).toBe(200);
+        expect(loginRes.headers['set-cookie'][0]).toContain('SameSite=None');
+        expect(loginRes.headers['set-cookie'][0]).toContain('Secure');
+
+        const logoutRes = await request(app)
+          .post('/auth/logout')
+          .set('Cookie', ['hookforge_session=sess_cross_site']);
+
+        expect(logoutRes.status).toBe(200);
+        expect(logoutRes.headers['set-cookie'][0]).toContain('SameSite=None');
+        expect(logoutRes.headers['set-cookie'][0]).toContain('Secure');
+      } finally {
+        config.cookie.sameSite = originalCookie.sameSite;
+        config.cookie.secure = originalCookie.secure;
+      }
     });
   });
 
