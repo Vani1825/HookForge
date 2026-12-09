@@ -410,6 +410,39 @@ describe('ApiKeyAuthFilter', () => {
       expect(next).not.toHaveBeenCalled();
     });
 
+    it('should not count credential-less requests toward the failed-auth lockout', async () => {
+      // Simulates a browser whose cross-site session cookie was dropped polling the dashboard
+      // from behind a shared proxy IP. These must 401, never escalate to 429.
+      for (let i = 0; i < 15; i++) {
+        vi.clearAllMocks();
+        await apiKeyAuth(req, res, next);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(res.status).not.toHaveBeenCalledWith(429);
+      }
+
+      const status = await defaultRateLimitStore.get('auth_fail', '127.0.0.1', 10, 60000);
+      expect(status.allowed).toBe(true);
+    });
+
+    it('should count a rejected session cookie as a failed authentication attempt', async () => {
+      req.cookies = { hookforge_session: 'expired-or-forged-token' };
+
+      for (let i = 0; i < 10; i++) {
+        vi.clearAllMocks();
+        await apiKeyAuth(req, res, next);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Unauthorized',
+          message: 'Session has expired or is invalid',
+        });
+      }
+
+      vi.clearAllMocks();
+      await apiKeyAuth(req, res, next);
+      expect(res.status).toHaveBeenCalledWith(429);
+      expect(next).not.toHaveBeenCalled();
+    });
+
     it('should isolate failed authentication counters by client IP', async () => {
       const tenantRepository = await import(
         '../../src/repositories/jdbc/tenantRepository.js'

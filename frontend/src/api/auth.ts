@@ -47,7 +47,8 @@ export async function logoutUser(): Promise<{ success: boolean }> {
 }
 
 export async function fetchCurrentUser(): Promise<AuthSession> {
-  return apiClient.get<AuthSession>('/auth/me')
+  // Session restoration runs on every page load; allow time for backend cold starts.
+  return apiClient.get<AuthSession>('/auth/me', { timeoutMs: 60000 })
 }
 
 export async function requestPasswordReset(email: string): Promise<{ message: string }> {

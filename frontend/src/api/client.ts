@@ -70,6 +70,13 @@ export interface RequestOptions extends RequestInit {
 
 import { STORAGE_KEY_BASE_URL, resolveInitialApiBaseUrl } from '../utils/appMode'
 
+/**
+ * Default request timeout. Hosted backends on scale-to-zero plans (e.g. Render free tier)
+ * can take 30-60s to cold start, so an 8s budget aborted the first login / session-restore
+ * request after every idle period.
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30000
+
 class ApiClient {
   private runtimeBaseUrl: string | null = null
   private runtimeApiKey: string | null = null
@@ -132,7 +139,7 @@ class ApiClient {
   }
 
   public async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-    const { timeoutMs = 8000, params, headers: customHeaders, ...fetchOptions } = options
+    const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, params, headers: customHeaders, ...fetchOptions } = options
 
     const baseUrl = this.getBaseUrl()
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
@@ -292,7 +299,10 @@ class ApiClient {
       }
 
       if (error instanceof DOMException && error.name === 'AbortError') {
-        throw new ApiError(`Request timed out after ${timeoutMs}ms`, 408)
+        throw new ApiError(
+          `Request timed out after ${Math.round(timeoutMs / 1000)}s. The server may be starting up; please try again in a moment.`,
+          408
+        )
       }
 
       const message = error instanceof Error ? error.message : 'Network request failed'
