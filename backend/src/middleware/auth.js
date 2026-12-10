@@ -25,6 +25,12 @@ import { defaultRateLimitStore } from '../services/rateLimit/rateLimitStore.js';
 export const TENANT_ID_ATTRIBUTE = 'tenantId';
 
 /**
+ * Browser session cookie name. Duplicated from sessionAuth.js (which imports this module)
+ * to avoid a circular ES module import.
+ */
+const SESSION_COOKIE_NAME = 'hookforge_session';
+
+/**
  * Paths that bypass authentication
  * /health is exact match only
  * /actuator and /actuator/* are allowed (strictly delimited by slash to prevent prefix confusion)
@@ -160,11 +166,37 @@ export async function apiKeyAuth(req, res, next) {
       return await setAuthHeaderAndRespond401('Empty API key');
     }
   } else {
+    // A browser session credential (cookie or X-Session-Token) that reached this point was
+    // presented but rejected by optionalSessionAuth (unknown, expired or revoked token).
+    // That is a failed authentication attempt and must count toward brute-force limits.
+    const presentedSessionToken = Boolean(
+      (req.cookies && req.cookies[SESSION_COOKIE_NAME]) || req.headers['x-session-token']
+    );
+    if (presentedSessionToken) {
+      logger.warn('Invalid or expired session credential', {
+        path: req.path,
+        method: req.method,
+      });
+      return await setAuthHeaderAndRespond401('Session has expired or is invalid');
+    }
+
+    // No credential of any kind was presented. This is not a guessing attempt, so it must
+    // NOT consume the per-IP failed-auth budget: otherwise unauthenticated dashboard polls
+    // (e.g. a browser that dropped a cross-site cookie) lock every client sharing the
+    // same proxy IP out of /auth/login with HTTP 429.
     logger.warn('Missing Authorization header', {
       path: req.path,
       method: req.method,
     });
-    return await setAuthHeaderAndRespond401('Missing Authorization header');
+
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="HookForge"');
+    }
+
+    return res.status(401).json({
+      error: 'Unauthorized',
+      message: 'Missing Authorization header',
+    });
   }
 
   // Compute hash and look up tenant

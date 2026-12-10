@@ -6,5 +6,5 @@ import type { HealthResponse } from '../types'
  * Backed by backend `GET /health` implemented in Phase 1
  */
 export async function checkBackendHealth(): Promise<HealthResponse> {
-  return apiClient.get<HealthResponse>('/health', { timeoutMs: 3000 })
+  return apiClient.get<HealthResponse>('/health', { timeoutMs: 15000 })
 }
